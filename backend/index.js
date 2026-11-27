@@ -2,183 +2,116 @@ import express from "express";
 import dotenv from "dotenv";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import path from "path";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
 import http from "http";
-import { Server } from "socket.io"
+import { Server } from "socket.io";
 
 import { connectDB } from "./db/connectDB.js";
-import authRoutes from "./routes/authRoutes.js"
-import userRoutes from "./routes/userRoutes.js"
-import adminRoutes from "./routes/adminRoutes.js"
+import authRoutes from "./routes/authRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
+import adminRoutes from "./routes/adminRoutes.js";
 
 dotenv.config();
 
+for (const key of ["MONGO_URI", "JWT_SECRET", "CLIENT_URL"]) {
+	if (!process.env[key]) {
+		console.error(`Missing required env var: ${key}`);
+		process.exit(1);
+	}
+}
+
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: "*" },
-});
-
 const PORT = process.env.PORT || 5000;
-app.use(express.json()); // allows us to parse incoming requests:req.body
-app.use(cookieParser()); // allows us to parse incoming cookies
+const allowedOrigins = process.env.CLIENT_URL.split(",").map((s) => s.trim());
 
-app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
-app.get("/",  (req, res) => {
-  res.send("Server is running");
-})
-app.use("/api/auth", authRoutes)
-app.use("/api/admin", adminRoutes)
-app.use("/api/user", userRoutes)
-let queue = {}; // Store users waiting for a match
-let activeChats = {}; // Store active chat pairs
+app.set("trust proxy", 1); // required behind Render/Railway/Vercel proxies for rate limiting + secure cookies
+app.use(helmet());
+app.use(express.json({ limit: "100kb" }));
+app.use(cookieParser());
+app.use(cors({ origin: allowedOrigins, credentials: true }));
 
-// io.on("connection", (socket) => {
-//   console.log("User connected:", socket.id);
+app.get("/", (req, res) => res.send("Server is running"));
+app.get("/health", (req, res) => res.json({ ok: true }));
 
-//   // User joins the queue
-//   socket.on("joinQueue", () => {
-//     queue[socket.id] = true;
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
+const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
 
-//     let availableUsers = Object.keys(queue).filter((id) => id !== socket.id);
+app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/admin", apiLimiter, adminRoutes);
+app.use("/api/user", apiLimiter, userRoutes);
 
-//     if (availableUsers.length > 0) {
-//       let partnerId = availableUsers[0];
-
-//       delete queue[socket.id];
-//       delete queue[partnerId];
-
-//       activeChats[socket.id] = partnerId;
-//       activeChats[partnerId] = socket.id;
-
-//       io.to(socket.id).emit("matched", partnerId);
-//       io.to(partnerId).emit("matched", socket.id);
-//     }
-//   });
-
-//   // Handle messages
-//   socket.on("message", ({ receiver, message }) => {
-//     io.to(receiver).emit("message", { sender: socket.id, message });
-//   });
-
-//   // **Typing Indicator Events**
-//   socket.on("typing", () => {
-//     let partnerId = activeChats[socket.id];
-//     if (partnerId) {
-//       io.to(partnerId).emit("typing");
-//     }
-//   });
-
-//   socket.on("typing_stop", () => {
-//     let partnerId = activeChats[socket.id];
-//     if (partnerId) {
-//       io.to(partnerId).emit("typing_stop");
-//     }
-//   });
-
-//   // Handle user leaving the chat or navigating away
-//   socket.on("leaveChat", () => {
-//     let partnerId = activeChats[socket.id];
-
-//     if (partnerId) {
-//       io.to(partnerId).emit("partnerLeft");
-//       delete activeChats[partnerId];
-//     }
-//     delete activeChats[socket.id];
-//   });
-
-//   // Handle user disconnection
-//   socket.on("disconnect", () => {
-//     console.log("User disconnected:", socket.id);
-
-//     let partnerId = activeChats[socket.id];
-
-//     if (partnerId) {
-//       io.to(partnerId).emit("partnerLeft");
-//       delete activeChats[partnerId];
-//     }
-//     delete activeChats[socket.id];
-//     delete queue[socket.id];
-//   });
-// });
-io.on("connection", (socket) => {
-  console.log("User connected:", socket.id);
-
-  // User joins the queue
-  socket.on("joinQueue", () => {
-    // ✅ Prevent already matched users from rejoining the queue
-    if (activeChats[socket.id]) return;
-
-    queue[socket.id] = true;
-
-    const availableUsers = Object.keys(queue).filter((id) => id !== socket.id);
-
-    if (availableUsers.length > 0) {
-      const partnerId = availableUsers[0];
-
-      delete queue[socket.id];
-      delete queue[partnerId];
-
-      activeChats[socket.id] = partnerId;
-      activeChats[partnerId] = socket.id;
-
-      io.to(socket.id).emit("matched", partnerId);
-      io.to(partnerId).emit("matched", socket.id);
-    }
-  });
-
-  // Handle messages
-  socket.on("message", ({ receiver, message }) => {
-    io.to(receiver).emit("message", { sender: socket.id, message });
-  });
-
-  // ✅ Typing Indicator Events (with correct naming)
-  socket.on("typing", () => {
-    const partnerId = activeChats[socket.id];
-    if (partnerId) {
-      io.to(partnerId).emit("typing");
-    }
-  });
-
-  socket.on("typing_stop", () => {
-    const partnerId = activeChats[socket.id];
-    if (partnerId) {
-      io.to(partnerId).emit("typing_stop");
-    }
-  });
-
-  // Handle user leaving the chat
-  socket.on("leaveChat", () => {
-    const partnerId = activeChats[socket.id];
-
-    if (partnerId) {
-      io.to(partnerId).emit("partnerLeft");
-      io.to(partnerId).emit("typing_stop"); // optional
-      delete activeChats[partnerId];
-    }
-
-    delete activeChats[socket.id];
-    // ✅ Do NOT re-add to queue; frontend should call joinQueue again
-  });
-
-  // Handle disconnection
-  socket.on("disconnect", () => {
-    console.log("User disconnected:", socket.id);
-
-    const partnerId = activeChats[socket.id];
-
-    if (partnerId) {
-      io.to(partnerId).emit("partnerLeft");
-      io.to(partnerId).emit("typing_stop"); // optional
-      delete activeChats[partnerId];
-    }
-
-    delete activeChats[socket.id];
-    delete queue[socket.id]; // cleanup if user was in queue
-  });
+app.use((req, res) => res.status(404).json({ error: "Not found" }));
+app.use((err, req, res, next) => {
+	console.error(err.message);
+	res.status(500).json({ error: "Something went wrong" });
 });
 
-server.listen(PORT, () => {
-  connectDB();
-  console.log("Server is running on port: ", PORT);
+/* ---------------- Random chat (socket.io) ---------------- */
+const io = new Server(server, { cors: { origin: allowedOrigins, credentials: true } });
+
+const queue = new Set(); // sockets waiting for a match
+const activeChats = new Map(); // socketId -> partnerId
+
+const endChat = (socketId) => {
+	const partnerId = activeChats.get(socketId);
+	if (partnerId) {
+		io.to(partnerId).emit("typing_stop");
+		io.to(partnerId).emit("partnerLeft");
+		activeChats.delete(partnerId);
+	}
+	activeChats.delete(socketId);
+	queue.delete(socketId);
+};
+
+io.on("connection", (socket) => {
+	// Basic per-socket flood control: max 10 messages / 5 s
+	let bucket = [];
+	const allowed = () => {
+		const now = Date.now();
+		bucket = bucket.filter((t) => now - t < 5000);
+		if (bucket.length >= 10) return false;
+		bucket.push(now);
+		return true;
+	};
+
+	socket.on("joinQueue", () => {
+		if (activeChats.has(socket.id)) return;
+		queue.add(socket.id);
+		for (const id of queue) {
+			if (id !== socket.id && io.sockets.sockets.has(id)) {
+				queue.delete(id);
+				queue.delete(socket.id);
+				activeChats.set(socket.id, id);
+				activeChats.set(id, socket.id);
+				io.to(socket.id).emit("matched", id);
+				io.to(id).emit("matched", socket.id);
+				return;
+			}
+		}
+	});
+
+	// Only deliver to the real partner; ignore client-supplied receivers
+	socket.on("message", ({ message } = {}) => {
+		const partnerId = activeChats.get(socket.id);
+		if (!partnerId || typeof message !== "string" || !allowed()) return;
+		io.to(partnerId).emit("message", { sender: socket.id, message: message.slice(0, 1000) });
+	});
+
+	socket.on("typing", () => {
+		const p = activeChats.get(socket.id);
+		if (p) io.to(p).emit("typing");
+	});
+	socket.on("typing_stop", () => {
+		const p = activeChats.get(socket.id);
+		if (p) io.to(p).emit("typing_stop");
+	});
+
+	socket.on("leaveChat", () => endChat(socket.id));
+	socket.on("disconnect", () => endChat(socket.id));
+});
+
+connectDB().then(() => {
+	server.listen(PORT, () => console.log("Server is running on port:", PORT));
 });

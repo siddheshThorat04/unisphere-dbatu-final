@@ -20,7 +20,7 @@ const Home = () => {
 
   const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
   const { isDark, setDark } = useDarkThemeContext()
-  const { authUser,setAuthUser } = useAuthContext();
+  const { authUser, setauthUser } = useAuthContext();
   
   const [isSideBarOn, setIsSideBarOn] = useState(false);
   const SwitchDarkMode=()=>{
@@ -43,12 +43,10 @@ const Home = () => {
 
   // }, []);
   useEffect(() => {
-    console.log(import.meta.env.VITE_MODE);
   
     const refreshToken = async () => {
       try {
         const res = await axios.post(`${API}/api/auth/refreshToken`, {}, { withCredentials: true });
-        console.log(res.data);
         localStorage.setItem("lastTokenRefresh", Date.now());
       } catch (error) {
         console.error("Token refresh failed:", error);
@@ -64,7 +62,6 @@ const Home = () => {
         // If never refreshed before or 10 days have passed
         refreshToken();
       } else {
-        console.log("Token refresh not required yet.");
       }
     };
   
@@ -72,14 +69,12 @@ const Home = () => {
   
   }, []);
   
-  const logout =  (e) => {
-    localStorage.setItem("authUser",null)
-    setAuthUser(null)
-    window.location.href="/"
-
-
+  const logout = async () => {
+    try { await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true }) } catch {}
+    localStorage.removeItem("authUser")
+    setauthUser(null)
+    window.location.href = "/"
   }
-  console.log(isDark)
   return (
     <div> 
     <button  onClick={()=>setIsSideBarOn(true)} className={isDark==="false" ? "text-white absolute   p-2 rounded-lg    top-2 left-0  bg-none  font-bold  " : "text-black absolute  p-2 rounded-lg    top-2 left-0  bg-none font-bold   "}><CiCircleMore className='text-3xl'/>  </button>

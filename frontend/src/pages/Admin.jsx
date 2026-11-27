@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import axios from "axios"
+import { toast } from "react-toastify"
 const Admin = () => {
     
     // const API="http://localhost:5000"
@@ -16,34 +17,23 @@ const Admin = () => {
         try {
             e.preventDefault()
             const res= await axios.post(`${API}/api/admin/addMeet`,{
-                    withCredentials:true,
                 name:meetName,
-                link:meetLink   
-                    
-            })
-            const data=res.data
-            console.log(data);
+                link:meetLink
+            },{withCredentials:true})
+            toast.success("Meet added"); setMeetName(""); setMeetLink("")
         } catch (error) {
-            console.log(error);
+            toast.error(error.response?.data?.error || "Failed");
             
         }
     }
     const addCollege=async (e)=>{
         try {
             e.preventDefault()
-            const res= await axios.post(`${API}/api/admin/addCollege`,{
-                // method:"POST",
-                // headers: {
-                //     'Content-Type': 'application/json'
-                //   },
-                // body:JSON.stringify({name:collegeName}) 
-                 withCredentials:true,
-                name:collegeName     
-            })
+            const res= await axios.post(`${API}/api/admin/addCollege`,{ name:collegeName },{ withCredentials:true })
 
-            console.log(res.data);
+            toast.success("College added"); setCollegeName("")
         } catch (error) {
-            console.log(error);
+            toast.error(error.response?.data?.error || "Failed");
             
         }
     }

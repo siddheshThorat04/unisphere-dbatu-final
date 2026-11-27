@@ -19,7 +19,6 @@ import { MdOutlineRestartAlt } from "react-icons/md";
 //
 
 const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
-const socket = io(API);
 
 function Chat() {
   // newww 
@@ -35,7 +34,9 @@ function Chat() {
   const { isDark } = useDarkThemeContext()
   const [typing, setTyping] = useState(false);
   const messagesRef = useRef(null);
-  const [mute, setMute] = useState(false);
+  const [mute] = useState(false);
+  const muteRef = useRef(mute);
+  const socketRef = useRef(null);
   // Scroll to bottom whenever a new message is added
   useEffect(() => {
     if (messagesRef.current) {
@@ -43,6 +44,9 @@ function Chat() {
     }
   }, [messages]);
   useEffect(() => {
+    // Create the socket only while this page is mounted
+    const socket = io(API, { withCredentials: true });
+    socketRef.current = socket;
     socket.emit("joinQueue"); // Join queue when component loads
 
     socket.on("matched", (partnerId) => {
@@ -51,9 +55,12 @@ function Chat() {
     socket.on("typing", () => {
       setTyping(true);
     });
+    socket.on("typing_stop", () => {
+      setTyping(false);
+    });
     socket.on("message", (data) => {
       setTyping(false)
-      if (!mute) {
+      if (!muteRef.current) {
         const audio = new Audio(newMessage);
         audio.play();
       }
@@ -68,11 +75,8 @@ function Chat() {
 
     return () => {
       socket.emit("leaveChat"); // Leave chat before unmounting
-      socket.off("matched");
-      socket.off("message");
-      socket.off("partnerLeft");
-      socket.off("typing");
-      socket.off("typing stop");
+      socket.removeAllListeners();
+      socket.disconnect();
     };
   }, []);
 
@@ -82,7 +86,8 @@ function Chat() {
         const audio = new Audio(sendSound);
         audio.play();
       }
-      socket.emit("message", { receiver: partner, message });
+      socketRef.current?.emit("message", { receiver: partner, message });
+      socketRef.current?.emit("typing_stop");
       setMessages((prev) => [...prev, { sender: "You", message }]);
       setMessage("");
       inputRef.current?.focus(); // Focus back on the input field after sending a message
@@ -90,13 +95,13 @@ function Chat() {
   };
   const typingHandle = (e) => {
     if (e.target.value !== "") {
-      socket.emit("typing", partner)
+      socketRef.current?.emit("typing")
     } else {
-      socket.emit("typing stop", partner)
+      socketRef.current?.emit("typing_stop")
     }
   }
   const handleLeaveChat = () => {
-    socket.emit("leaveChat");
+    socketRef.current?.emit("leaveChat");
     window.location.href="/chat";
     
   }
@@ -122,7 +127,7 @@ function Chat() {
               type="text"
               ref={inputRef}
               value={message}
-              onChange={(e) => { setMessage(e.target.value); if(e.target.value!==""){typingHandle(e);}}} 
+              onChange={(e) => { setMessage(e.target.value); typingHandle(e);}} 
               className={isDark === "false" ? "m-auto w-[80%] bg-black text-white h-10 text-xl outline-none border-[1px] border-white rounded-lg p-2 " : "m-auto w-[80%] bg-white text-black h-10 text-xl outline-none border-[1px] border-black rounded-lg p-2 "}
               onKeyDown={(e) => e.key === "Enter" && sendMessage()}
               id="msginput"

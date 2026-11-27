@@ -1,110 +1,90 @@
+import mongoose from "mongoose";
+import College from "../models/collegeModel.js";
+import Meet from "../models/meetModel.js";
+import User from "../models/userModel.js";
+import News from "../models/newsModel.js";
+import Event from "../models/eventModel.js";
 
-import  College  from "../models/collegeModel.js"
-import Meet  from "../models/meetModel.js"
-import User  from "../models/userModel.js"
-import News from "../models/newsModel.js"
-import Event from "../models/eventModel.js"
- export const addCollege = async (req, res) => {
-    try {
+const validId = (id) => mongoose.isValidObjectId(id);
+const fail = (res, error) => {
+	console.error(error.message);
+	return res.status(500).json({ error: "Something went wrong" });
+};
 
-        
-        const { name } = req.body
-        const college = new College({ name })
-        await college.save()
-
-        res.status(200).json(college)
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
+export const addCollege = async (req, res) => {
+	try {
+		const name = String(req.body?.name || "").trim();
+		if (!name) return res.status(400).json({ error: "name is required" });
+		const college = await College.create({ name });
+		res.status(201).json(college);
+	} catch (error) { fail(res, error); }
+};
 
 export const addMeet = async (req, res) => {
-    try {
-        
-        const { name, link } = req.body
+	try {
+		const name = String(req.body?.name || "").trim();
+		const link = String(req.body?.link || "").trim();
+		if (!name || !/^https?:\/\//i.test(link)) {
+			return res.status(400).json({ error: "valid name and http(s) link are required" });
+		}
+		const meet = await Meet.create({ name, link });
+		res.status(201).json(meet);
+	} catch (error) { fail(res, error); }
+};
 
-        const meet = new Meet({ name, link })
-
-        await meet.save()
-        res.status(200).json(meet)
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-
-}
-
+// Public: needed on the signup page before login.
 export const getColleges = async (req, res) => {
-    try {
-        const colleges = await College.find()
-        res.status(200).json({colleges:colleges })
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-export const deleteMeet = async (req, res) => {
-    try {
-        const meet = await Meet.findByIdAndDelete(req.params.id)
-        res.status(200).json({message:"Meet Deleted"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-export const deleteNews = async (req, res) => {
-    try {
-        const news = await News.findByIdAndDelete(req.params.id)
-        res.status(200).json({message:"News Deleted"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-export const getLeadboard = async (req, res) => {
-    try {
-        const leaboard=await User.find().sort({contributions:-1}).limit(3).populate("college")
-        res.status(200).json(leaboard)
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-export const deleteEvent = async (req, res) => {
-    try {
-        const event = await Event.findByIdAndDelete(req.params.id)
-        res.status(200).json({message:"Event Deleted"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
+	try {
+		const colleges = await College.find().select("name");
+		res.status(200).json({ colleges });
+	} catch (error) { fail(res, error); }
+};
 
+const deleteById = (Model, label) => async (req, res) => {
+	try {
+		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+		const doc = await Model.findByIdAndDelete(req.params.id);
+		if (!doc) return res.status(404).json({ error: `${label} not found` });
+		res.status(200).json({ message: `${label} Deleted` });
+	} catch (error) { fail(res, error); }
+};
+export const deleteMeet = deleteById(Meet, "Meet");
+export const deleteNews = deleteById(News, "News");
+export const deleteEvent = deleteById(Event, "Event");
+
+// Public leaderboard: only non-sensitive fields, blocked users excluded.
+export const getLeadboard = async (req, res) => {
+	try {
+		const board = await User.find({ isBlocked: false })
+			.sort({ contributions: -1 })
+			.limit(3)
+			.select("username contributions college")
+			.populate("college", "name");
+		res.status(200).json(board);
+	} catch (error) { fail(res, error); }
+};
 
 export const blockUser = async (req, res) => {
-    try {
-        const user = await User.findById(req.params.id)
+	try {
+		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+		const user = await User.findById(req.params.id);
+		if (!user) return res.status(404).json({ error: "User not found" });
+		if (user.isAdmin) return res.status(400).json({ error: "Cannot block an admin" });
+		user.isBlocked = true;
+		await user.save();
+		res.status(200).json({ message: "User Blocked" });
+	} catch (error) { fail(res, error); }
+};
 
-        user.isBlocked=true;
-        console.log(user)
-        await user.save()
-        res.status(200).json({message:"User Blocked"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-
-export const verifyNews = async (req, res) => {
-    try {
-        const news = await News.findById(req.params.id)
-        news.isVerified = true;
-        await news.save()
-        res.status(200).json({message:"News Verified"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
-export const verifyEvent = async (req, res) => {
-    try {
-        const event = await Event.findById(req.params.id)
-        event.isVerified = true;
-        await event.save()
-        res.status(200).json({message:"Event Verified"})     
-    } catch (error) {
-        res.status(400).json({error:error.message})
-    }
-}
+const verifyById = (Model, label) => async (req, res) => {
+	try {
+		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+		const doc = await Model.findById(req.params.id);
+		if (!doc) return res.status(404).json({ error: `${label} not found` });
+		doc.isVerified = true;
+		await doc.save();
+		res.status(200).json({ message: `${label} Verified` });
+	} catch (error) { fail(res, error); }
+};
+export const verifyNews = verifyById(News, "News");
+export const verifyEvent = verifyById(Event, "Event");

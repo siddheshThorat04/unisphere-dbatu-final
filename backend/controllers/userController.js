@@ -1,4 +1,4 @@
-"use client";
+import mongoose from "mongoose";
 import Meet from "../models/meetModel.js";
 import User from "../models/userModel.js";
 import News from "../models/newsModel.js";
@@ -21,7 +21,7 @@ export const getNews = async (req, res) => {
   try {
     const user = req.user;
     if (user.isAdmin) {
-      const news = await News.find().populate("postedBy college");
+      const news = await News.find().populate("postedBy", "username").populate("college", "name");
       res.status(200).json({ message: "Latest Insights Fetched", news: news });
     } else {
       const news = await News.find({
@@ -31,7 +31,7 @@ export const getNews = async (req, res) => {
           },
           { isVerified: true },
         ],
-      }).populate("postedBy college");
+      }).populate("postedBy", "username").populate("college", "name");
       res.status(200).json({ message: "Latest Insights Fetched", news: news });
     }
   } catch (error) {
@@ -43,7 +43,7 @@ export const getEvents = async (req, res) => {
   try {
     const user = req.user;
     if(user.isAdmin){
-      const events = await Event.find().populate("college postedBy");
+      const events = await Event.find().populate("college", "name").populate("postedBy", "username");
       res.status(200).json({ message: "Events Fetched", events: events });
     }else{
       const events = await Event.find({
@@ -53,7 +53,7 @@ export const getEvents = async (req, res) => {
           },
           { isVerified: true },
         ],
-      }).populate("college postedBy");
+      }).populate("college", "name").populate("postedBy", "username");
       res.status(200).json({ message: "Events Fetched", events: events });
     }
   } catch (error) {
@@ -63,33 +63,30 @@ export const getEvents = async (req, res) => {
 
 export const updateProfile = async (req, res) => {
   try {
-    const { username } = req.body;
-
-    // Check if username is already taken
-    const userAvail = await User.findOne({ username: username });
-    if (userAvail) {
-      return res.status(400).json({ error: "Username Taken" });
+    const username = String(req.body?.username || "").trim();
+    if (!username || username.length > 40) {
+      return res.status(400).json({ error: "Username must be 1-40 characters" });
     }
+    const taken = await User.findOne({ username, _id: { $ne: req.user._id } });
+    if (taken) return res.status(400).json({ error: "Username Taken" });
 
-    const user = req.user; // Assuming req.user is set from auth middleware
-    if (!user) {
-      return res.status(500).json({ error: "User Not Found" });
-    }
-
-    // Update user details
-    user.username = username;
-    await user.save();
-
-    res.status(200).json({ message: "Profile Updated", user });
+    req.user.username = username;
+    await req.user.save();
+    res.status(200).json({
+      message: "Profile Updated",
+      user: { _id: req.user._id, username: req.user.username, college: req.user.college, isAdmin: req.user.isAdmin, isBlocked: req.user.isBlocked, contributions: req.user.contributions },
+    });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    if (error.code === 11000) return res.status(400).json({ error: "Username Taken" });
+    res.status(500).json({ error: "Something went wrong" });
   }
 };
 
 export const getProfile = async (req, res) => {
   try {
     const userId = req.params.id;
-    const user = await User.findById(userId).populate("college");
+    if (!mongoose.isValidObjectId(userId)) throw new Error("User Not Found");
+    const user = await User.findById(userId).select("username contributions college isBlocked").populate("college", "name");
     if (!user) {
       throw new Error("User Not Found");
     }
@@ -102,6 +99,9 @@ export const createProject = async (req, res) => {
   try {
     const user = req.user;
     const { title, description, link } = req.body;
+    if (user.isBlocked) return res.status(403).json({ error: "Your Account is Blocked" });
+    if (!title || !String(title).trim()) return res.status(400).json({ error: "title is required" });
+    if (link && !/^https?:\/\//i.test(link)) return res.status(400).json({ error: "link must start with http(s)://" });
 
     const project = new Project({
       title,
@@ -117,18 +117,28 @@ export const createProject = async (req, res) => {
 };
 export const getProjects = async (req, res) => {
   try {
-    const projects = await Project.find().populate("postedBy");
+    const projects = await Project.find().sort({ createdAt: -1 }).populate("postedBy", "username");
     res.status(200).json({ projects });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 };
 
-export const deleteProject = async (req, res) => {
+const ownerOrAdmin = (req, doc) =>
+  req.user.isAdmin || (doc.postedBy && String(doc.postedBy) === String(req.user._id));
+
+const deleteOwned = (Model, label) => async (req, res) => {
   try {
-    const project = await Project.findByIdAndDelete(req.params.id);
-    res.status(200).json({ message: "Project Deleted" });
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid id" });
+    const doc = await Model.findById(req.params.id);
+    if (!doc) return res.status(404).json({ error: `${label} not found` });
+    if (!ownerOrAdmin(req, doc)) return res.status(403).json({ error: "Not allowed" });
+    await doc.deleteOne();
+    res.status(200).json({ message: `${label} Deleted` });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    res.status(500).json({ error: "Something went wrong" });
   }
 };
+export const deleteProject = deleteOwned(Project, "Project");
+export const deleteNews = deleteOwned(News, "News");
+export const deleteEvent = deleteOwned(Event, "Event");

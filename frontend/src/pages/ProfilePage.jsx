@@ -27,15 +27,14 @@ const ProfilePage = () => {
       });
       const data = await res.data;
       setUser(data.user);
-      console.log(data);
     };
     getProfile();
   }, []);
-  const logout = (e) => {
-    localStorage.setItem("authUser", null);
+  const logout = async () => {
+    try { await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true }); } catch {}
+    localStorage.removeItem("authUser");
     setauthUser(null);
     window.location.replace("/");
-
   };
   const handleBlockUser = async () => {
     const res = await axios.post(
@@ -43,8 +42,7 @@ const ProfilePage = () => {
       {},
       { withCredentials: true }
     );
-    const data = res.data;
-    console.log(data);
+    toast.success(res.data.message || "User blocked", { position: "top-center", autoClose: 700 });
   };
   const updateProfile = async (e) => {
     e.preventDefault();

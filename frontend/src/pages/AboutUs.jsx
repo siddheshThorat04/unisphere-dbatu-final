@@ -4,7 +4,6 @@ import { useDarkThemeContext } from '../context/DarkTheme'
 const AboutUs = () => {
     const { isDark, setDark } = useDarkThemeContext()
     useEffect(() => {
-        console.log(isDark)
     }, [])
   return<div className={isDark === "false" ? "bg-black h-screen" : "bg-white h-screen"}>
     <button className="text-black z-100">

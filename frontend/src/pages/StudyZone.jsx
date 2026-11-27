@@ -21,21 +21,17 @@ const StudyZone = () => {
             try {
                 const res = await axios.get(`${API}/api/user/getMeet`,{withCredentials:true})
 
-                console.log(res.data);
                 setMeetZone(res.data.meet);
                 toast.success("maintain silence 🤫", { position: "top-center", autoClose: 500, className: "custom-toast" });    
             } catch (error) {
-                console.log(error);
             }
         }
         getNews()
     }, [])
 
     const deleteMeet = async (id) => {
-        const res = await axios.post(`${API}/api/admin/deleteMeet/${id}`,{withCredentials:true})
-
-        const data = await res.json()
-        console.log(data);
+        const res = await axios.post(`${API}/api/admin/deleteMeet/${id}`,{},{withCredentials:true})
+        setMeetZone((prev)=>prev.filter((m)=>m._id!==id))
     }
     return (
         <div className={isDark==="false" ? 'bg-black min-h-screen ' : "bg-white min-h-screen"}  >

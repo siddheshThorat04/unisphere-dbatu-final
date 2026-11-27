@@ -7,7 +7,6 @@ const ContactUs = () => {
   const { isDark } = useDarkThemeContext();
 
   useEffect(() => {
-    console.log(isDark);
   }, []);
 
   const isDarkMode = isDark === 'false';

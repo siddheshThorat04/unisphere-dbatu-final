@@ -26,7 +26,6 @@ const Collabrate = () => {
       const data = res.data;
       setLoading(false);
       setprojects(data.projects.reverse());
-      console.log(projects);
     };
     getProjects();
   }, []);
@@ -55,11 +54,8 @@ const Collabrate = () => {
       });
   };
   const deleteProject = async (id) => {
-    const res = await axios.post(`${API}/api/user/deleteProject/${id}`, {
-      withCredentials: true,
-    });
+    const res = await axios.post(`${API}/api/user/deleteProject/${id}`, {}, { withCredentials: true });
     const data = await res.data;
-    console.log(data);
     window.location.reload();
   };
 

@@ -17,7 +17,6 @@ const Leadboard = () => {
                 const res = await axios.get(`${API}/api/admin/getLeadboard`)
                 setLeadboard(res.data)
             } catch (error) {
-                console.log(error)
             }
         }
         getLeadboard()

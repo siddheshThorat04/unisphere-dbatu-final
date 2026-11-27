@@ -1,17 +1,17 @@
 import jwt from "jsonwebtoken";
 
-export const generateTokenAndSetCookie = ( userId,res) => {
-	console.log(userId);
-	const token = jwt.sign({ userId }, process.env.JWT_SECRET, {
-		expiresIn: "100d",
-	});
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+export const isProd = () => process.env.VITE_MODE === "PRODUCTION" || process.env.NODE_ENV === "production";
 
-	res.cookie("token", token, {
-		httpOnly: true,
-		secure: process.env.VITE_MODE === "PRODUCTION",
-		sameSite:  process.env.VITE_MODE === "PRODUCTION" ? "none" : "strict",
-		maxAge: 30*24*60*60*1000
-	});
+export const cookieOptions = () => ({
+	httpOnly: true,
+	secure: isProd(),
+	sameSite: isProd() ? "none" : "lax",
+	maxAge: THIRTY_DAYS_MS,
+});
 
+export const generateTokenAndSetCookie = (userId, res) => {
+	const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: "30d" });
+	res.cookie("token", token, cookieOptions());
 	return token;
 };

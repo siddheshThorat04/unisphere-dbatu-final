@@ -4,7 +4,8 @@ import Chat from "./pages/Chat";
 import Signup from "./pages/Signup";
 import Home from "./pages/Home";
 
-import { ToastContainer, toast } from 'react-toastify';
+import { ToastContainer } from 'react-toastify';
+import { Navigate } from "react-router-dom";
 
 import { useAuthContext } from "./context/authContext.jsx";
 import News from "./pages/News.jsx";
@@ -19,20 +20,22 @@ import ContactUs from "./pages/ContactUs.jsx";
 import PrivacyPolicy from "./pages/PrivacyPolicy.jsx";
 
 function App() {
-	const {authUser, setauthUser}=useAuthContext()	
+	const {authUser}=useAuthContext()
+	const guard = (el) => (authUser ? el : <Navigate to="/" replace />)
+	const adminOnly = (el) => (authUser?.isAdmin ? el : <Navigate to="/" replace />)
 	return (
 		<>
 
 			<Routes>
 				<Route path='/' element={ authUser?<Home/>	:  <Signup />} />
-				<Route path='/news' element={<News/>} />
-				<Route path='/study-zone' element={<StudyZone/>} />
-				<Route path='/OnlyForAdmin' element={<Admin/>} />
-				<Route path='/events' element={<Events/>} />
-				<Route path='/chat' element={<Chat/>} />
+				<Route path='/news' element={guard(<News/>)} />
+				<Route path='/study-zone' element={guard(<StudyZone/>)} />
+				<Route path='/OnlyForAdmin' element={adminOnly(<Admin/>)} />
+				<Route path='/events' element={guard(<Events/>)} />
+				<Route path='/chat' element={guard(<Chat/>)} />
 				<Route path='/Leadboard' element={<Leadboard/>} />
-				<Route path="/profile/:id" element={<ProfilePage />} />
-				<Route path='/collabrate' element={<Collabrate/>} />
+				<Route path="/profile/:id" element={guard(<ProfilePage />)} />
+				<Route path='/collabrate' element={guard(<Collabrate/>)} />
 				<Route path='/about-us' element={<AboutUs/>} />
 				<Route path='/contact-us' element={<ContactUs/>} />
 				<Route path='/privacy-policy' element={<PrivacyPolicy/>} />

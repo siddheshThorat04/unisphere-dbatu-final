@@ -1,32 +1,25 @@
-// const  User =require("../models/userModel.js")
-// const  jwt =require("jsonwebtoken")
-import User from "../models/userModel.js"
-import jwt from "jsonwebtoken"
+import User from "../models/userModel.js";
+import jwt from "jsonwebtoken";
+
 const protectRoute = async (req, res, next) => {
-    try {
-        const token = req.cookies.token;
-        if (!token) {
-            return res.status(402).json({ error: "Please login first" });
-        }
-        console.log("Token received:", token);
+	try {
+		const token = req.cookies?.token;
+		if (!token) return res.status(401).json({ error: "Please login first" });
 
-        // Verify token
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        
-        // 🔍 DEBUGGING: Log decoded token
-        console.log("Decoded Token:", decoded);
+		const decoded = jwt.verify(token, process.env.JWT_SECRET);
+		const user = await User.findById(decoded.userId);
+		if (!user) return res.status(401).json({ error: "User not found" });
 
-        const user = await User.findById(decoded.userId);
-        if (!user) {
-            return res.status(401).json({ error: "User not found" });
-        }
-
-        req.user = user;
-        next();
-    } catch (error) {
-        console.error("JWT Error:", error.message);
-        res.status(401).json({ error: "Error in protecting route", details: error.message });
-    }
+		req.user = user;
+		next();
+	} catch (error) {
+		return res.status(401).json({ error: "Invalid or expired session" });
+	}
 };
 
-export default protectRoute
+export const requireAdmin = (req, res, next) => {
+	if (!req.user?.isAdmin) return res.status(403).json({ error: "Admin access required" });
+	next();
+};
+
+export default protectRoute;

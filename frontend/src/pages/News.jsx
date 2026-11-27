@@ -29,7 +29,6 @@ const News = () => {
       const res = await axios.get(`${API}/api/user/getNews`, {
         withCredentials: true,
       });
-      console.log(res.data);
       setnews(res.data?.news.reverse());
       toast.success("Latest Insights Fetched",{position:"top-center", autoClose: 500 , className:"custom-toast"});
       setLoading(false);
@@ -39,31 +38,19 @@ const News = () => {
   const verifyNews = async (id) => {
     const res = await axios.post(
       `${API}/api/admin/verifyNews/${id}`,
-      { withCredentials: true },
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      }
+      {},
+      { withCredentials: true }
     );
     const data = res.data;
-    console.log(data);
     window.location.reload();
   };
   const deleteNews = async (id) => {
     const res = await axios.post(
-      `${API}/api/admin/deleteNews/${id}`,
-      { withCredentials: true },
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-      }
+      `${API}/api/user/deleteNews/${id}`,
+      {},
+      { withCredentials: true }
     );
     const data = res.data;
-    console.log(data);
     toast.success("News Deleted",{position:"top-center", autoClose: 500 , className:"custom-toast"});
     window.location.reload();
   };

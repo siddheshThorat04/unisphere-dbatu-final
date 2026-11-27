@@ -3,11 +3,15 @@ import  mongoose from "mongoose"
 const userSchema = new mongoose.Schema({
     username: {
         type: String,
-        required: true
+        required: true,
+        unique: true,
+        trim: true,
+        maxlength: 40
     },
     password: {
         type: String,
-        required: true
+        required: true,
+        select: false
     },
     college: {
         type: mongoose.Schema.Types.ObjectId,

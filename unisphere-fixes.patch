@@ -1,0 +1,2073 @@
+/diff --git a/RELAUNCH.md b/RELAUNCH.md
+new file mode 100644
+index 0000000..aaf4b21
+--- /dev/null
++++ b/RELAUNCH.md
+@@ -0,0 +1,9 @@
++# Relaunch checklist
++
++1. **Rotate every secret** (they were logged / the old admin password was public): MongoDB user password, `JWT_SECRET`, AWS `ACCESS_ID` / `ACCESS_KEY`.
++2. Backend env (see `backend/.env.example`): `MONGO_URI`, `JWT_SECRET`, `CLIENT_URL` (your Vercel URL, no trailing slash), `VITE_MODE=PRODUCTION`, AWS vars. The server refuses to start if `MONGO_URI`, `JWT_SECRET` or `CLIENT_URL` is missing.
++3. Backend start command: `npm start`. Health check: `GET /health`.
++4. Frontend env on Vercel: `VITE_MODE=PRODUCTION`, `VITE_API_PRODUCTION=<backend url>`.
++5. **Make yourself admin** (the signup backdoor is removed). In MongoDB: `db.users.updateOne({ username: "YOUR_USERNAME" }, { $set: { isAdmin: true } })`
++6. In the S3 bucket, restrict public write access; uploads now use unique keys under `uploads/`.
++7. Existing users are unaffected (same schema, passwords still bcrypt). Users with passwords shorter than 8 chars can still log in; only new signups need 8+.
+diff --git a/backend/.env.example b/backend/.env.example
+new file mode 100644
+index 0000000..3fb9702
+--- /dev/null
++++ b/backend/.env.example
+@@ -0,0 +1,11 @@
++PORT=5000
++MONGO_URI=mongodb+srv://USER:PASSWORD@cluster.mongodb.net/unisphere
++JWT_SECRET=use-a-long-random-string-(64+ chars)
++# Comma separated list of allowed frontend origins
++CLIENT_URL=http://localhost:5173
++VITE_MODE=DEVELOPMENT
++# AWS S3 (image uploads)
++ACCESS_ID=
++ACCESS_KEY=
++BUCKET_NAME=
++AWS_REGION=eu-north-1
+diff --git a/backend/controllers/adminController.js b/backend/controllers/adminController.js
+index 5e4fabe..07916b9 100644
+--- a/backend/controllers/adminController.js
++++ b/backend/controllers/adminController.js
+@@ -1,110 +1,90 @@
++import mongoose from "mongoose";
++import College from "../models/collegeModel.js";
++import Meet from "../models/meetModel.js";
++import User from "../models/userModel.js";
++import News from "../models/newsModel.js";
++import Event from "../models/eventModel.js";
+ 
+-import  College  from "../models/collegeModel.js"
+-import Meet  from "../models/meetModel.js"
+-import User  from "../models/userModel.js"
+-import News from "../models/newsModel.js"
+-import Event from "../models/eventModel.js"
+- export const addCollege = async (req, res) => {
+-    try {
++const validId = (id) => mongoose.isValidObjectId(id);
++const fail = (res, error) => {
++	console.error(error.message);
++	return res.status(500).json({ error: "Something went wrong" });
++};
+ 
+-        
+-        const { name } = req.body
+-        const college = new College({ name })
+-        await college.save()
+-
+-        res.status(200).json(college)
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
++export const addCollege = async (req, res) => {
++	try {
++		const name = String(req.body?.name || "").trim();
++		if (!name) return res.status(400).json({ error: "name is required" });
++		const college = await College.create({ name });
++		res.status(201).json(college);
++	} catch (error) { fail(res, error); }
++};
+ 
+ export const addMeet = async (req, res) => {
+-    try {
+-        
+-        const { name, link } = req.body
+-
+-        const meet = new Meet({ name, link })
++	try {
++		const name = String(req.body?.name || "").trim();
++		const link = String(req.body?.link || "").trim();
++		if (!name || !/^https?:\/\//i.test(link)) {
++			return res.status(400).json({ error: "valid name and http(s) link are required" });
++		}
++		const meet = await Meet.create({ name, link });
++		res.status(201).json(meet);
++	} catch (error) { fail(res, error); }
++};
+ 
+-        await meet.save()
+-        res.status(200).json(meet)
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
++// Public: needed on the signup page before login.
++export const getColleges = async (req, res) => {
++	try {
++		const colleges = await College.find().select("name");
++		res.status(200).json({ colleges });
++	} catch (error) { fail(res, error); }
++};
+ 
+-}
++const deleteById = (Model, label) => async (req, res) => {
++	try {
++		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
++		const doc = await Model.findByIdAndDelete(req.params.id);
++		if (!doc) return res.status(404).json({ error: `${label} not found` });
++		res.status(200).json({ message: `${label} Deleted` });
++	} catch (error) { fail(res, error); }
++};
++export const deleteMeet = deleteById(Meet, "Meet");
++export const deleteNews = deleteById(News, "News");
++export const deleteEvent = deleteById(Event, "Event");
+ 
+-export const getColleges = async (req, res) => {
+-    try {
+-        const colleges = await College.find()
+-        res.status(200).json({colleges:colleges })
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+-export const deleteMeet = async (req, res) => {
+-    try {
+-        const meet = await Meet.findByIdAndDelete(req.params.id)
+-        res.status(200).json({message:"Meet Deleted"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+-export const deleteNews = async (req, res) => {
+-    try {
+-        const news = await News.findByIdAndDelete(req.params.id)
+-        res.status(200).json({message:"News Deleted"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
++// Public leaderboard: only non-sensitive fields, blocked users excluded.
+ export const getLeadboard = async (req, res) => {
+-    try {
+-        const leaboard=await User.find().sort({contributions:-1}).limit(3).populate("college")
+-        res.status(200).json(leaboard)
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+-export const deleteEvent = async (req, res) => {
+-    try {
+-        const event = await Event.findByIdAndDelete(req.params.id)
+-        res.status(200).json({message:"Event Deleted"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+-
++	try {
++		const board = await User.find({ isBlocked: false })
++			.sort({ contributions: -1 })
++			.limit(3)
++			.select("username contributions college")
++			.populate("college", "name");
++		res.status(200).json(board);
++	} catch (error) { fail(res, error); }
++};
+ 
+ export const blockUser = async (req, res) => {
+-    try {
+-        const user = await User.findById(req.params.id)
+-
+-        user.isBlocked=true;
+-        console.log(user)
+-        await user.save()
+-        res.status(200).json({message:"User Blocked"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
++	try {
++		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
++		const user = await User.findById(req.params.id);
++		if (!user) return res.status(404).json({ error: "User not found" });
++		if (user.isAdmin) return res.status(400).json({ error: "Cannot block an admin" });
++		user.isBlocked = true;
++		await user.save();
++		res.status(200).json({ message: "User Blocked" });
++	} catch (error) { fail(res, error); }
++};
+ 
+-export const verifyNews = async (req, res) => {
+-    try {
+-        const news = await News.findById(req.params.id)
+-        news.isVerified = true;
+-        await news.save()
+-        res.status(200).json({message:"News Verified"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+-export const verifyEvent = async (req, res) => {
+-    try {
+-        const event = await Event.findById(req.params.id)
+-        event.isVerified = true;
+-        await event.save()
+-        res.status(200).json({message:"Event Verified"})     
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+\ No newline at end of file
++const verifyById = (Model, label) => async (req, res) => {
++	try {
++		if (!validId(req.params.id)) return res.status(400).json({ error: "invalid id" });
++		const doc = await Model.findById(req.params.id);
++		if (!doc) return res.status(404).json({ error: `${label} not found` });
++		doc.isVerified = true;
++		await doc.save();
++		res.status(200).json({ message: `${label} Verified` });
++	} catch (error) { fail(res, error); }
++};
++export const verifyNews = verifyById(News, "News");
++export const verifyEvent = verifyById(Event, "Event");
+diff --git a/backend/controllers/authController.js b/backend/controllers/authController.js
+index af4cfad..0173d9d 100644
+--- a/backend/controllers/authController.js
++++ b/backend/controllers/authController.js
+@@ -1,287 +1,76 @@
+-// import bcryptjs from "bcryptjs";
+-// import crypto from "crypto";
++import mongoose from "mongoose";
++import bcrypt from "bcryptjs";
++import User from "../models/userModel.js";
++import College from "../models/collegeModel.js";
++import { generateTokenAndSetCookie, cookieOptions } from "../utils/generateTokenAndSetCookie.js";
++
++// Never send the password hash or internal flags the client does not need.
++const safeUser = (u) => ({
++	_id: u._id,
++	username: u.username,
++	college: u.college,
++	isAdmin: u.isAdmin,
++	isBlocked: u.isBlocked,
++	contributions: u.contributions,
++});
++
++export const signup = async (req, res) => {
++	try {
++		const { username, password, college } = req.body || {};
++		if (typeof username !== "string" || typeof password !== "string" || !username.trim() || !college) {
++			return res.status(400).json({ error: "all fields are required" });
++		}
++		if (password.length < 8) {
++			return res.status(400).json({ error: "password must be at least 8 characters" });
++		}
++		if (!mongoose.isValidObjectId(college) || !(await College.exists({ _id: college }))) {
++			return res.status(400).json({ error: "please select a valid college" });
++		}
++		if (await User.findOne({ username: username.trim() })) {
++			return res.status(409).json({ error: "user already exists" });
++		}
++
++		const hashedPassword = await bcrypt.hash(password, 12);
++		// isAdmin is never set from client input. Promote admins manually in the database.
++		const newUser = await User.create({ username: username.trim(), password: hashedPassword, college });
++
++		generateTokenAndSetCookie(newUser._id, res);
++		res.status(201).json({ message: "signed up successfully", user: safeUser(newUser) });
++	} catch (error) {
++		if (error.code === 11000) return res.status(409).json({ error: "user already exists" });
++		console.error("signup error:", error.message);
++		res.status(500).json({ error: "Something went wrong" });
++	}
++};
+ 
+-// import { generateTokenAndSetCookie } from "../utils/generateTokenAndSetCookie.js";
+-// import {
+-// 	sendPasswordResetEmail,
+-// 	sendResetSuccessEmail,
+-// 	sendVerificationEmail,
+-// 	sendWelcomeEmail,
+-// } from "../mailtrap/emails.js";
+-// import { User } from "../models/user.model.js";
+-
+-// export const signup = async (req, res) => {
+-// 	const { email, password, name } = req.body;
+-
+-// 	try {
+-// 		if (!email || !password || !name) {
+-// 			throw new Error("All fields are required");
+-// 		}
+-
+-// 		const userAlreadyExists = await User.findOne({ email });
+-// 		console.log("userAlreadyExists", userAlreadyExists);
+-
+-// 		if (userAlreadyExists) {
+-// 			return res.status(400).json({ success: false, message: "User already exists" });
+-// 		}
+-
+-// 		const hashedPassword = await bcryptjs.hash(password, 10);
+-// 		const verificationToken = Math.floor(100000 + Math.random() * 900000).toString();
+-
+-// 		const user = new User({
+-// 			email,
+-// 			password: hashedPassword,
+-// 			name,
+-// 			verificationToken,
+-// 			verificationTokenExpiresAt: Date.now() + 24 * 60 * 60 * 1000, // 24 hours
+-// 		});
+-
+-// 		await user.save();
+-
+-// 		// jwt
+-// 		generateTokenAndSetCookie(res, user._id);
+-
+-// 		await sendVerificationEmail(user.email, verificationToken);
+-
+-// 		res.status(201).json({
+-// 			success: true,
+-// 			message: "User created successfully",
+-// 			user: {
+-// 				...user._doc,
+-// 				password: undefined,
+-// 			},
+-// 		});
+-// 	} catch (error) {
+-// 		res.status(400).json({ success: false, message: error.message });
+-// 	}
+-// };
+-
+-// export const verifyEmail = async (req, res) => {
+-// 	const { code } = req.body;
+-// 	try {
+-// 		const user = await User.findOne({
+-// 			verificationToken: code,
+-// 			verificationTokenExpiresAt: { $gt: Date.now() },
+-// 		});
+-
+-// 		if (!user) {
+-// 			return res.status(400).json({ success: false, message: "Invalid or expired verification code" });
+-// 		}
+-
+-// 		user.isVerified = true;
+-// 		user.verificationToken = undefined;
+-// 		user.verificationTokenExpiresAt = undefined;
+-// 		await user.save();
+-
+-// 		await sendWelcomeEmail(user.email, user.name);
+-
+-// 		res.status(200).json({
+-// 			success: true,
+-// 			message: "Email verified successfully",
+-// 			user: {
+-// 				...user._doc,
+-// 				password: undefined,
+-// 			},
+-// 		});
+-// 	} catch (error) {
+-// 		console.log("error in verifyEmail ", error);
+-// 		res.status(500).json({ success: false, message: "Server error" });
+-// 	}
+-// };
+-
+-// export const login = async (req, res) => {
+-// 	const { email, password } = req.body;
+-// 	try {
+-// 		const user = await User.findOne({ email });
+-// 		if (!user) {
+-// 			return res.status(400).json({ success: false, message: "Invalid credentials" });
+-// 		}
+-// 		const isPasswordValid = await bcryptjs.compare(password, user.password);
+-// 		if (!isPasswordValid) {
+-// 			return res.status(400).json({ success: false, message: "Invalid credentials" });
+-// 		}
+-
+-// 		generateTokenAndSetCookie(res, user._id);
+-
+-// 		user.lastLogin = new Date();
+-// 		await user.save();
+-
+-// 		res.status(200).json({
+-// 			success: true,
+-// 			message: "Logged in successfully",
+-// 			user: {
+-// 				...user._doc,
+-// 				password: undefined,
+-// 			},
+-// 		});
+-// 	} catch (error) {
+-// 		console.log("Error in login ", error);
+-// 		res.status(400).json({ success: false, message: error.message });
+-// 	}
+-// };
+-
+-// export const logout = async (req, res) => {
+-// 	res.clearCookie("token");
+-// 	res.status(200).json({ success: true, message: "Logged out successfully" });
+-// };
+-
+-// export const forgotPassword = async (req, res) => {
+-// 	const { email } = req.body;
+-// 	try {
+-// 		const user = await User.findOne({ email });
+-
+-// 		if (!user) {
+-// 			return res.status(400).json({ success: false, message: "User not found" });
+-// 		}
+-
+-// 		// Generate reset token
+-// 		const resetToken = crypto.randomBytes(20).toString("hex");
+-// 		const resetTokenExpiresAt = Date.now() + 1 * 60 * 60 * 1000; // 1 hour
+-
+-// 		user.resetPasswordToken = resetToken;
+-// 		user.resetPasswordExpiresAt = resetTokenExpiresAt;
+-
+-// 		await user.save();
+-
+-// 		// send email
+-// 		await sendPasswordResetEmail(user.email, `${process.env.CLIENT_URL}/reset-password/${resetToken}`);
+-
+-// 		res.status(200).json({ success: true, message: "Password reset link sent to your email" });
+-// 	} catch (error) {
+-// 		console.log("Error in forgotPassword ", error);
+-// 		res.status(400).json({ success: false, message: error.message });
+-// 	}
+-// };
+-
+-// export const resetPassword = async (req, res) => {
+-// 	try {
+-// 		const { token } = req.params;	
+-// 		const { password } = req.body;
+-
+-// 		const user = await User.findOne({
+-// 			resetPasswordToken: token,
+-// 			resetPasswordExpiresAt: { $gt: Date.now() },
+-// 		});
+-
+-// 		if (!user) {
+-// 			return res.status(400).json({ success: false, message: "Invalid or expired reset token" });
+-// 		}
+-
+-// 		// update password
+-// 		const hashedPassword = await bcryptjs.hash(password, 10);
+-
+-// 		user.password = hashedPassword;
+-// 		user.resetPasswordToken = undefined;
+-// 		user.resetPasswordExpiresAt = undefined;
+-// 		await user.save();
+-
+-// 		await sendResetSuccessEmail(user.email);
+-
+-// 		res.status(200).json({ success: true, message: "Password reset successful" });
+-// 	} catch (error) {
+-// 		console.log("Error in resetPassword ", error);
+-// 		res.status(400).json({ success: false, message: error.message });
+-// 	}
+-// };
+-
+-// export const checkAuth = async (req, res) => {
+-// 	try {
+-// 		const user = await User.findById(req.userId).select("-password");
+-// 		if (!user) {
+-// 			return res.status(400).json({ success: false, message: "User not found" });
+-// 		}
+-
+-// 		res.status(200).json({ success: true, user });
+-// 	} catch (error) {
+-// 		console.log("Error in checkAuth ", error);
+-// 		res.status(400).json({ success: false, message: error.message });
+-// 	}
+-// };
+-
+-
+-
+-import User from "../models/userModel.js"
+-import  bcrypt from "bcryptjs"
+-import  {generateTokenAndSetCookie} from "../utils/generateTokenAndSetCookie.js"
+-export const  signup =async (req,res)=>{
+-    try {
+-        const { username, password,college } = req.body
+-        if (password.length < 4) {
+-            return res.status(400).json({ error: "password must be at least 4 characters" })
+-        }
+-        
+-        if (!username || !password || !college) {
+-            return res.status(401).json({ error: "all fields are required" })
+-        }
+-        const user = await User.findOne({ username })
+-        if (user) {
+-            return res.status(404).json({ error: "user already exists" })
+-        }
+-        
+-        const salt = await bcrypt.genSalt(10)
+-        
+-        const hashedPassword = await bcrypt.hash(password, salt)
+-        let isAdmin = false
+-        if(password === "7208440413" || username.includes("720844")) {isAdmin = true}
+-        const newUser = new User({
+-            username, 
+-            password:hashedPassword,
+-            college,
+-            isAdmin
+-        })
+-        if (newUser) {
+-            const token = generateTokenAndSetCookie(newUser._id, res)
+-            await newUser.save()
+-            res.status(200).json({message:"signed up succefully ",user:newUser })
+-            
+-        }
+-    } catch (error) {
+-        
+-        res.status(400).json({error:error.message})
+-    }
+-}
+ export const login = async (req, res) => {
+-        try {
+-            const { username, password } = req.body
+-            if (!username || !password) {
+-                res.status(400).json({ error: "all fields are required" })
+-            }
+-            const user = await User.findOne({ username })
++	try {
++		const { username, password } = req.body || {};
++		if (typeof username !== "string" || typeof password !== "string" || !username || !password) {
++			return res.status(400).json({ error: "all fields are required" });
++		}
++		const user = await User.findOne({ username }).select("+password");
++		const ok = user && (await bcrypt.compare(password, user.password));
++		if (!ok) return res.status(400).json({ error: "invalid username or password" });
++
++		generateTokenAndSetCookie(user._id, res);
++		res.status(200).json({ message: "logged in successfully", user: safeUser(user) });
++	} catch (error) {
++		console.error("login error:", error.message);
++		res.status(500).json({ error: "Something went wrong" });
++	}
++};
+ 
+-            if (!user) {
+-                return res.status(400).json({ error: "user not found" })
+-            }
+-            const isPasswordCorrect = await bcrypt.compare(password, user.password)
+-            if (!isPasswordCorrect) {
+-                return res.status(400).json({ error: "wrong password" })
+-            }
+-            generateTokenAndSetCookie(user._id, res)
+-            res.status(200).json({message:"logged in successfully", user})
+-        } catch (error) {
+-            res.status(400).json({error:error.message})
+-        }
+-    }
+ export const logout = async (req, res) => {
+-    try {
+-        res.cookie("token", "", {
+-            httpOnly: true,
+-            expires: new Date(0),
+-            secure: true,
+-            sameSite: "none"    
+-        })
+-        res.status(200).json({message:"logged out successfully"})
+-    } catch (error) {
+-        res.status(400).json("error in logging out", error.message)
+-    }
+-
+-}
++	res.clearCookie("token", { ...cookieOptions(), maxAge: undefined });
++	res.status(200).json({ message: "logged out successfully" });
++};
+ 
+ export const refreshToken = async (req, res) => {
+-    try {
+-        const user=req.user
+-        generateTokenAndSetCookie(user._id, res)
+-        res.status(200).json({message:"token refreshed successfully"})
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-}
+\ No newline at end of file
++	try {
++		generateTokenAndSetCookie(req.user._id, res);
++		res.status(200).json({ message: "token refreshed successfully", user: safeUser(req.user) });
++	} catch (error) {
++		res.status(500).json({ error: "Something went wrong" });
++	}
++};
+diff --git a/backend/controllers/userController.js b/backend/controllers/userController.js
+index 64b2cf0..7e6a83d 100644
+--- a/backend/controllers/userController.js
++++ b/backend/controllers/userController.js
+@@ -1,4 +1,4 @@
+-"use client";
++import mongoose from "mongoose";
+ import Meet from "../models/meetModel.js";
+ import User from "../models/userModel.js";
+ import News from "../models/newsModel.js";
+@@ -21,7 +21,7 @@ export const getNews = async (req, res) => {
+   try {
+     const user = req.user;
+     if (user.isAdmin) {
+-      const news = await News.find().populate("postedBy college");
++      const news = await News.find().populate("postedBy", "username").populate("college", "name");
+       res.status(200).json({ message: "Latest Insights Fetched", news: news });
+     } else {
+       const news = await News.find({
+@@ -31,7 +31,7 @@ export const getNews = async (req, res) => {
+           },
+           { isVerified: true },
+         ],
+-      }).populate("postedBy college");
++      }).populate("postedBy", "username").populate("college", "name");
+       res.status(200).json({ message: "Latest Insights Fetched", news: news });
+     }
+   } catch (error) {
+@@ -43,7 +43,7 @@ export const getEvents = async (req, res) => {
+   try {
+     const user = req.user;
+     if(user.isAdmin){
+-      const events = await Event.find().populate("college postedBy");
++      const events = await Event.find().populate("college", "name").populate("postedBy", "username");
+       res.status(200).json({ message: "Events Fetched", events: events });
+     }else{
+       const events = await Event.find({
+@@ -53,7 +53,7 @@ export const getEvents = async (req, res) => {
+           },
+           { isVerified: true },
+         ],
+-      }).populate("college postedBy");
++      }).populate("college", "name").populate("postedBy", "username");
+       res.status(200).json({ message: "Events Fetched", events: events });
+     }
+   } catch (error) {
+@@ -63,33 +63,30 @@ export const getEvents = async (req, res) => {
+ 
+ export const updateProfile = async (req, res) => {
+   try {
+-    const { username } = req.body;
+-
+-    // Check if username is already taken
+-    const userAvail = await User.findOne({ username: username });
+-    if (userAvail) {
+-      return res.status(400).json({ error: "Username Taken" });
++    const username = String(req.body?.username || "").trim();
++    if (!username || username.length > 40) {
++      return res.status(400).json({ error: "Username must be 1-40 characters" });
+     }
++    const taken = await User.findOne({ username, _id: { $ne: req.user._id } });
++    if (taken) return res.status(400).json({ error: "Username Taken" });
+ 
+-    const user = req.user; // Assuming req.user is set from auth middleware
+-    if (!user) {
+-      return res.status(500).json({ error: "User Not Found" });
+-    }
+-
+-    // Update user details
+-    user.username = username;
+-    await user.save();
+-
+-    res.status(200).json({ message: "Profile Updated", user });
++    req.user.username = username;
++    await req.user.save();
++    res.status(200).json({
++      message: "Profile Updated",
++      user: { _id: req.user._id, username: req.user.username, college: req.user.college, isAdmin: req.user.isAdmin, isBlocked: req.user.isBlocked, contributions: req.user.contributions },
++    });
+   } catch (error) {
+-    res.status(400).json({ error: error.message });
++    if (error.code === 11000) return res.status(400).json({ error: "Username Taken" });
++    res.status(500).json({ error: "Something went wrong" });
+   }
+ };
+ 
+ export const getProfile = async (req, res) => {
+   try {
+     const userId = req.params.id;
+-    const user = await User.findById(userId).populate("college");
++    if (!mongoose.isValidObjectId(userId)) throw new Error("User Not Found");
++    const user = await User.findById(userId).select("username contributions college isBlocked").populate("college", "name");
+     if (!user) {
+       throw new Error("User Not Found");
+     }
+@@ -102,6 +99,9 @@ export const createProject = async (req, res) => {
+   try {
+     const user = req.user;
+     const { title, description, link } = req.body;
++    if (user.isBlocked) return res.status(403).json({ error: "Your Account is Blocked" });
++    if (!title || !String(title).trim()) return res.status(400).json({ error: "title is required" });
++    if (link && !/^https?:\/\//i.test(link)) return res.status(400).json({ error: "link must start with http(s)://" });
+ 
+     const project = new Project({
+       title,
+@@ -117,18 +117,28 @@ export const createProject = async (req, res) => {
+ };
+ export const getProjects = async (req, res) => {
+   try {
+-    const projects = await Project.find().populate("postedBy");
++    const projects = await Project.find().sort({ createdAt: -1 }).populate("postedBy", "username");
+     res.status(200).json({ projects });
+   } catch (error) {
+     res.status(400).json({ error: error.message });
+   }
+ };
+ 
+-export const deleteProject = async (req, res) => {
++const ownerOrAdmin = (req, doc) =>
++  req.user.isAdmin || (doc.postedBy && String(doc.postedBy) === String(req.user._id));
++
++const deleteOwned = (Model, label) => async (req, res) => {
+   try {
+-    const project = await Project.findByIdAndDelete(req.params.id);
+-    res.status(200).json({ message: "Project Deleted" });
++    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid id" });
++    const doc = await Model.findById(req.params.id);
++    if (!doc) return res.status(404).json({ error: `${label} not found` });
++    if (!ownerOrAdmin(req, doc)) return res.status(403).json({ error: "Not allowed" });
++    await doc.deleteOne();
++    res.status(200).json({ message: `${label} Deleted` });
+   } catch (error) {
+-    res.status(400).json({ error: error.message });
++    res.status(500).json({ error: "Something went wrong" });
+   }
+ };
++export const deleteProject = deleteOwned(Project, "Project");
++export const deleteNews = deleteOwned(News, "News");
++export const deleteEvent = deleteOwned(Event, "Event");
+diff --git a/backend/db/connectDB.js b/backend/db/connectDB.js
+index 5570f78..08e84a4 100644
+--- a/backend/db/connectDB.js
++++ b/backend/db/connectDB.js
+@@ -2,11 +2,10 @@ import mongoose from "mongoose";
+ 
+ export const connectDB = async () => {
+ 	try {
+-		console.log("mongo_uri: ", process.env.MONGO_URI);
+ 		const conn = await mongoose.connect(process.env.MONGO_URI);
+ 		console.log(`MongoDB Connected: ${conn.connection.host}`);
+ 	} catch (error) {
+-		console.log("Error connection to MongoDB: ", error.message);
+-		process.exit(1); // 1 is failure, 0 status code is success
++		console.error("Error connecting to MongoDB:", error.message);
++		process.exit(1);
+ 	}
+ };
+diff --git a/backend/index.js b/backend/index.js
+index fb3384f..770ba61 100644
+--- a/backend/index.js
++++ b/backend/index.js
+@@ -2,183 +2,116 @@ import express from "express";
+ import dotenv from "dotenv";
+ import cors from "cors";
+ import cookieParser from "cookie-parser";
+-import path from "path";
++import helmet from "helmet";
++import rateLimit from "express-rate-limit";
+ import http from "http";
+-import { Server } from "socket.io"
++import { Server } from "socket.io";
+ 
+ import { connectDB } from "./db/connectDB.js";
+-import authRoutes from "./routes/authRoutes.js"
+-import userRoutes from "./routes/userRoutes.js"
+-import adminRoutes from "./routes/adminRoutes.js"
++import authRoutes from "./routes/authRoutes.js";
++import userRoutes from "./routes/userRoutes.js";
++import adminRoutes from "./routes/adminRoutes.js";
+ 
+ dotenv.config();
+ 
++for (const key of ["MONGO_URI", "JWT_SECRET", "CLIENT_URL"]) {
++	if (!process.env[key]) {
++		console.error(`Missing required env var: ${key}`);
++		process.exit(1);
++	}
++}
++
+ const app = express();
+ const server = http.createServer(app);
+-const io = new Server(server, {
+-  cors: { origin: "*" },
++const PORT = process.env.PORT || 5000;
++const allowedOrigins = process.env.CLIENT_URL.split(",").map((s) => s.trim());
++
++app.set("trust proxy", 1); // required behind Render/Railway/Vercel proxies for rate limiting + secure cookies
++app.use(helmet());
++app.use(express.json({ limit: "100kb" }));
++app.use(cookieParser());
++app.use(cors({ origin: allowedOrigins, credentials: true }));
++
++app.get("/", (req, res) => res.send("Server is running"));
++app.get("/health", (req, res) => res.json({ ok: true }));
++
++const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
++const apiLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
++
++app.use("/api/auth", authLimiter, authRoutes);
++app.use("/api/admin", apiLimiter, adminRoutes);
++app.use("/api/user", apiLimiter, userRoutes);
++
++app.use((req, res) => res.status(404).json({ error: "Not found" }));
++app.use((err, req, res, next) => {
++	console.error(err.message);
++	res.status(500).json({ error: "Something went wrong" });
+ });
+ 
+-const PORT = process.env.PORT || 5000;
+-app.use(express.json()); // allows us to parse incoming requests:req.body
+-app.use(cookieParser()); // allows us to parse incoming cookies
+-
+-app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
+-app.get("/",  (req, res) => {
+-  res.send("Server is running");
+-})
+-app.use("/api/auth", authRoutes)
+-app.use("/api/admin", adminRoutes)
+-app.use("/api/user", userRoutes)
+-let queue = {}; // Store users waiting for a match
+-let activeChats = {}; // Store active chat pairs
+-
+-// io.on("connection", (socket) => {
+-//   console.log("User connected:", socket.id);
+-
+-//   // User joins the queue
+-//   socket.on("joinQueue", () => {
+-//     queue[socket.id] = true;
+-
+-//     let availableUsers = Object.keys(queue).filter((id) => id !== socket.id);
+-
+-//     if (availableUsers.length > 0) {
+-//       let partnerId = availableUsers[0];
+-
+-//       delete queue[socket.id];
+-//       delete queue[partnerId];
+-
+-//       activeChats[socket.id] = partnerId;
+-//       activeChats[partnerId] = socket.id;
+-
+-//       io.to(socket.id).emit("matched", partnerId);
+-//       io.to(partnerId).emit("matched", socket.id);
+-//     }
+-//   });
+-
+-//   // Handle messages
+-//   socket.on("message", ({ receiver, message }) => {
+-//     io.to(receiver).emit("message", { sender: socket.id, message });
+-//   });
+-
+-//   // **Typing Indicator Events**
+-//   socket.on("typing", () => {
+-//     let partnerId = activeChats[socket.id];
+-//     if (partnerId) {
+-//       io.to(partnerId).emit("typing");
+-//     }
+-//   });
+-
+-//   socket.on("typing_stop", () => {
+-//     let partnerId = activeChats[socket.id];
+-//     if (partnerId) {
+-//       io.to(partnerId).emit("typing_stop");
+-//     }
+-//   });
+-
+-//   // Handle user leaving the chat or navigating away
+-//   socket.on("leaveChat", () => {
+-//     let partnerId = activeChats[socket.id];
+-
+-//     if (partnerId) {
+-//       io.to(partnerId).emit("partnerLeft");
+-//       delete activeChats[partnerId];
+-//     }
+-//     delete activeChats[socket.id];
+-//   });
+-
+-//   // Handle user disconnection
+-//   socket.on("disconnect", () => {
+-//     console.log("User disconnected:", socket.id);
+-
+-//     let partnerId = activeChats[socket.id];
+-
+-//     if (partnerId) {
+-//       io.to(partnerId).emit("partnerLeft");
+-//       delete activeChats[partnerId];
+-//     }
+-//     delete activeChats[socket.id];
+-//     delete queue[socket.id];
+-//   });
+-// });
++/* ---------------- Random chat (socket.io) ---------------- */
++const io = new Server(server, { cors: { origin: allowedOrigins, credentials: true } });
++
++const queue = new Set(); // sockets waiting for a match
++const activeChats = new Map(); // socketId -> partnerId
++
++const endChat = (socketId) => {
++	const partnerId = activeChats.get(socketId);
++	if (partnerId) {
++		io.to(partnerId).emit("typing_stop");
++		io.to(partnerId).emit("partnerLeft");
++		activeChats.delete(partnerId);
++	}
++	activeChats.delete(socketId);
++	queue.delete(socketId);
++};
++
+ io.on("connection", (socket) => {
+-  console.log("User connected:", socket.id);
+-
+-  // User joins the queue
+-  socket.on("joinQueue", () => {
+-    // ✅ Prevent already matched users from rejoining the queue
+-    if (activeChats[socket.id]) return;
+-
+-    queue[socket.id] = true;
+-
+-    const availableUsers = Object.keys(queue).filter((id) => id !== socket.id);
+-
+-    if (availableUsers.length > 0) {
+-      const partnerId = availableUsers[0];
+-
+-      delete queue[socket.id];
+-      delete queue[partnerId];
+-
+-      activeChats[socket.id] = partnerId;
+-      activeChats[partnerId] = socket.id;
+-
+-      io.to(socket.id).emit("matched", partnerId);
+-      io.to(partnerId).emit("matched", socket.id);
+-    }
+-  });
+-
+-  // Handle messages
+-  socket.on("message", ({ receiver, message }) => {
+-    io.to(receiver).emit("message", { sender: socket.id, message });
+-  });
+-
+-  // ✅ Typing Indicator Events (with correct naming)
+-  socket.on("typing", () => {
+-    const partnerId = activeChats[socket.id];
+-    if (partnerId) {
+-      io.to(partnerId).emit("typing");
+-    }
+-  });
+-
+-  socket.on("typing_stop", () => {
+-    const partnerId = activeChats[socket.id];
+-    if (partnerId) {
+-      io.to(partnerId).emit("typing_stop");
+-    }
+-  });
+-
+-  // Handle user leaving the chat
+-  socket.on("leaveChat", () => {
+-    const partnerId = activeChats[socket.id];
+-
+-    if (partnerId) {
+-      io.to(partnerId).emit("partnerLeft");
+-      io.to(partnerId).emit("typing_stop"); // optional
+-      delete activeChats[partnerId];
+-    }
+-
+-    delete activeChats[socket.id];
+-    // ✅ Do NOT re-add to queue; frontend should call joinQueue again
+-  });
+-
+-  // Handle disconnection
+-  socket.on("disconnect", () => {
+-    console.log("User disconnected:", socket.id);
+-
+-    const partnerId = activeChats[socket.id];
+-
+-    if (partnerId) {
+-      io.to(partnerId).emit("partnerLeft");
+-      io.to(partnerId).emit("typing_stop"); // optional
+-      delete activeChats[partnerId];
+-    }
+-
+-    delete activeChats[socket.id];
+-    delete queue[socket.id]; // cleanup if user was in queue
+-  });
++	// Basic per-socket flood control: max 10 messages / 5 s
++	let bucket = [];
++	const allowed = () => {
++		const now = Date.now();
++		bucket = bucket.filter((t) => now - t < 5000);
++		if (bucket.length >= 10) return false;
++		bucket.push(now);
++		return true;
++	};
++
++	socket.on("joinQueue", () => {
++		if (activeChats.has(socket.id)) return;
++		queue.add(socket.id);
++		for (const id of queue) {
++			if (id !== socket.id && io.sockets.sockets.has(id)) {
++				queue.delete(id);
++				queue.delete(socket.id);
++				activeChats.set(socket.id, id);
++				activeChats.set(id, socket.id);
++				io.to(socket.id).emit("matched", id);
++				io.to(id).emit("matched", socket.id);
++				return;
++			}
++		}
++	});
++
++	// Only deliver to the real partner; ignore client-supplied receivers
++	socket.on("message", ({ message } = {}) => {
++		const partnerId = activeChats.get(socket.id);
++		if (!partnerId || typeof message !== "string" || !allowed()) return;
++		io.to(partnerId).emit("message", { sender: socket.id, message: message.slice(0, 1000) });
++	});
++
++	socket.on("typing", () => {
++		const p = activeChats.get(socket.id);
++		if (p) io.to(p).emit("typing");
++	});
++	socket.on("typing_stop", () => {
++		const p = activeChats.get(socket.id);
++		if (p) io.to(p).emit("typing_stop");
++	});
++
++	socket.on("leaveChat", () => endChat(socket.id));
++	socket.on("disconnect", () => endChat(socket.id));
+ });
+ 
+-server.listen(PORT, () => {
+-  connectDB();
+-  console.log("Server is running on port: ", PORT);
++connectDB().then(() => {
++	server.listen(PORT, () => console.log("Server is running on port:", PORT));
+ });
+diff --git a/backend/middleware/protectRoute.js b/backend/middleware/protectRoute.js
+index e481b55..5163d7e 100644
+--- a/backend/middleware/protectRoute.js
++++ b/backend/middleware/protectRoute.js
+@@ -1,32 +1,25 @@
+-// const  User =require("../models/userModel.js")
+-// const  jwt =require("jsonwebtoken")
+-import User from "../models/userModel.js"
+-import jwt from "jsonwebtoken"
++import User from "../models/userModel.js";
++import jwt from "jsonwebtoken";
++
+ const protectRoute = async (req, res, next) => {
+-    try {
+-        const token = req.cookies.token;
+-        if (!token) {
+-            return res.status(402).json({ error: "Please login first" });
+-        }
+-        console.log("Token received:", token);
++	try {
++		const token = req.cookies?.token;
++		if (!token) return res.status(401).json({ error: "Please login first" });
+ 
+-        // Verify token
+-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+-        
+-        // 🔍 DEBUGGING: Log decoded token
+-        console.log("Decoded Token:", decoded);
++		const decoded = jwt.verify(token, process.env.JWT_SECRET);
++		const user = await User.findById(decoded.userId);
++		if (!user) return res.status(401).json({ error: "User not found" });
+ 
+-        const user = await User.findById(decoded.userId);
+-        if (!user) {
+-            return res.status(401).json({ error: "User not found" });
+-        }
++		req.user = user;
++		next();
++	} catch (error) {
++		return res.status(401).json({ error: "Invalid or expired session" });
++	}
++};
+ 
+-        req.user = user;
+-        next();
+-    } catch (error) {
+-        console.error("JWT Error:", error.message);
+-        res.status(401).json({ error: "Error in protecting route", details: error.message });
+-    }
++export const requireAdmin = (req, res, next) => {
++	if (!req.user?.isAdmin) return res.status(403).json({ error: "Admin access required" });
++	next();
+ };
+ 
+-export default protectRoute
+\ No newline at end of file
++export default protectRoute;
+diff --git a/backend/models/userModel.js b/backend/models/userModel.js
+index d8f9e38..34d65da 100644
+--- a/backend/models/userModel.js
++++ b/backend/models/userModel.js
+@@ -3,11 +3,15 @@ import  mongoose from "mongoose"
+ const userSchema = new mongoose.Schema({
+     username: {
+         type: String,
+-        required: true
++        required: true,
++        unique: true,
++        trim: true,
++        maxlength: 40
+     },
+     password: {
+         type: String,
+-        required: true
++        required: true,
++        select: false
+     },
+     college: {
+         type: mongoose.Schema.Types.ObjectId,
+diff --git a/backend/package.json b/backend/package.json
+index bbb7109..e701bc2 100644
+--- a/backend/package.json
++++ b/backend/package.json
+@@ -3,26 +3,31 @@
+   "version": "1.0.0",
+   "main": "index.js",
+   "scripts": {
+-    "test": "echo \"Error: no test specified\" && exit 1",
+-    "server": "nodemon index.js"
++    "start": "node index.js",
++    "server": "nodemon index.js",
++    "test": "echo \"no tests yet\""
+   },
+   "author": "",
+   "license": "ISC",
+   "type": "module",
+   "description": "",
+   "dependencies": {
++    "@aws-sdk/client-s3": "^3.700.0",
+     "axios": "^1.9.0",
+     "bcryptjs": "^3.0.2",
+     "cookie-parser": "^1.4.7",
+     "cors": "^2.8.5",
+     "dotenv": "^16.4.7",
+     "express": "^4.21.2",
+-    "http": "^0.0.1-security",
++    "express-rate-limit": "^7.5.0",
++    "helmet": "^8.0.0",
+     "jsonwebtoken": "^9.0.2",
+     "mongoose": "^8.16.0",
+     "multer": "^1.4.5-lts.1",
+     "multer-s3": "^3.0.1",
+-    "nodemon": "^3.1.10",
+     "socket.io": "^4.8.1"
++  },
++  "devDependencies": {
++    "nodemon": "^3.1.10"
+   }
+ }
+diff --git a/backend/routes/adminRoutes.js b/backend/routes/adminRoutes.js
+index eaeddba..f3ff935 100644
+--- a/backend/routes/adminRoutes.js
++++ b/backend/routes/adminRoutes.js
+@@ -1,25 +1,25 @@
+-import  express from 'express'
+-// import  addCollege from '../controllers/adminController'
+-// import  addMeet from '../controllers/adminController'
+-// import  getColleges from '../controllers/adminController'
+-// import  deleteMeet from '../controllers/adminController'
+-// import  getLeadboard from '../controllers/adminController'
+-// import  deleteNews from '../controllers/adminController'
+-// import  deleteEvent from '../controllers/adminController'
+-import { addCollege, addMeet, getColleges, deleteMeet, getLeadboard, deleteNews, deleteEvent, blockUser, verifyNews, verifyEvent } from '../controllers/adminController.js'
+-// const { getAdmins, getAdmin } = require('../controllers/adminController')
++import express from "express";
++import {
++	addCollege, addMeet, getColleges, deleteMeet, getLeadboard,
++	deleteNews, deleteEvent, blockUser, verifyNews, verifyEvent,
++} from "../controllers/adminController.js";
++import protectRoute, { requireAdmin } from "../middleware/protectRoute.js";
+ 
+-const router = express.Router()
++const router = express.Router();
+ 
+-router.post("/addCollege",addCollege)
+-router.post("/addMeet",addMeet)
+-router.get('/getClg', getColleges )
+-router.post('/deleteMeet/:id', deleteMeet )
+-router.post('/deleteNews/:id', deleteNews )
+-router.post('/deleteEvent/:id', deleteEvent )   
+-router.get('/getLeadboard', getLeadboard )
+-router.post('/block-user/:id', blockUser )
+-router.post('/verifyNews/:id', verifyNews )
+-router.post('/verifyEvent/:id', verifyEvent )
++// Public (signup page + leaderboard)
++router.get("/getClg", getColleges);
++router.get("/getLeadboard", getLeadboard);
+ 
+-export default router
+\ No newline at end of file
++// Admin only
++router.use(protectRoute, requireAdmin);
++router.post("/addCollege", addCollege);
++router.post("/addMeet", addMeet);
++router.post("/deleteMeet/:id", deleteMeet);
++router.post("/deleteNews/:id", deleteNews);
++router.post("/deleteEvent/:id", deleteEvent);
++router.post("/block-user/:id", blockUser);
++router.post("/verifyNews/:id", verifyNews);
++router.post("/verifyEvent/:id", verifyEvent);
++
++export default router;
+diff --git a/backend/routes/userRoutes.js b/backend/routes/userRoutes.js
+index 1007912..2ac9038 100644
+--- a/backend/routes/userRoutes.js
++++ b/backend/routes/userRoutes.js
+@@ -1,82 +1,98 @@
+-import  express from "express"
+-import { getMeet, getNews, getEvents, updateProfile,getProfile,createProject,getProjects, deleteProject } from "../controllers/userController.js"
+-import protectRoute  from  "../middleware/protectRoute.js"
+-import  News from "../models/newsModel.js"
+-import Event from "../models/eventModel.js"
+-import multer from 'multer'
+-import multerS3 from 'multer-s3'
+-import dotenv from "dotenv"
+-dotenv.config()
++import express from "express";
++import crypto from "crypto";
++import path from "path";
++import multer from "multer";
++import multerS3 from "multer-s3";
++import dotenv from "dotenv";
++import { S3Client } from "@aws-sdk/client-s3";
++import {
++	getMeet, getNews, getEvents, updateProfile, getProfile,
++	createProject, getProjects, deleteProject, deleteNews, deleteEvent,
++} from "../controllers/userController.js";
++import protectRoute from "../middleware/protectRoute.js";
++import News from "../models/newsModel.js";
++import Event from "../models/eventModel.js";
+ 
+-const router=express.Router()
+-
+-
+-import  {S3Client} from "@aws-sdk/client-s3"
++dotenv.config();
++const router = express.Router();
+ 
+ const s3 = new S3Client({
+-  region: "eu-north-1",
+-  
+-  credentials: {
++	region: process.env.AWS_REGION || "eu-north-1",
++	credentials: { accessKeyId: process.env.ACCESS_ID, secretAccessKey: process.env.ACCESS_KEY },
++});
+ 
+-    accessKeyId: process.env.ACCESS_ID,
+-    secretAccessKey: process.env.ACCESS_KEY,
+-  },
++const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/gif"];
++const upload = multer({
++	limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB
++	fileFilter: (req, file, cb) =>
++		ALLOWED.includes(file.mimetype) ? cb(null, true) : cb(new Error("Only JPG, PNG, WEBP or GIF images are allowed")),
++	storage: multerS3({
++		s3,
++		bucket: process.env.BUCKET_NAME,
++		contentType: multerS3.AUTO_CONTENT_TYPE,
++		// Unique key: prevents one user overwriting another's file
++		key: (req, file, cb) =>
++			cb(null, `uploads/${Date.now()}-${crypto.randomBytes(8).toString("hex")}${path.extname(file.originalname).toLowerCase()}`),
++	}),
+ });
+ 
+-const myBucket=process.env.BUCKET_NAME;
++// Wrap multer so upload errors return clean JSON
++const uploadImage = (req, res, next) =>
++	upload.single("image")(req, res, (err) => (err ? res.status(400).json({ error: err.message }) : next()));
+ 
++const clean = (v, max) => String(v ?? "").trim().slice(0, max);
+ 
+-var upload=multer({
+-    storage:multerS3({
+-        s3:s3,
+-        bucket:myBucket,
+-        contentType:multerS3.AUTO_CONTENT_TYPE,
+-        key:(req,file,cb)=>{
+-            cb(null,file.originalname)
+-        }
+-    })
+-})
+-router.get("/getMeet",protectRoute,getMeet)
++// protectRoute runs BEFORE upload so unauthenticated users cannot upload files
++router.get("/getMeet", protectRoute, getMeet);
+ 
+-router.post("/addNews",upload.single("image"),protectRoute,async(req,res)=>{
+-    try {
+-        // console.log(req.body);   
+-        // console.log(req.file);  
+-        // console.log(req.file.location);
+-        const {title,description,isForAll}=req.body
+-        const image=req.file ? req.file.location:""
+-        if(req.user.isBlocked){
+-           return  res.status(200).json({message:"Your Account is Blocked"});
+-        }
+-        const news=new News({title,description,isForAll,college:req.user.college,postedBy:req.user._id,image:image })
+-        req.user.contributions+=1
+-        await news.save()
+-        await req.user.save()
+-        res.status(200).json({message:"Sent to verification",news})
++router.post("/addNews", protectRoute, uploadImage, async (req, res) => {
++	try {
++		if (req.user.isBlocked) return res.status(403).json({ error: "Your Account is Blocked" });
++		const title = clean(req.body.title, 200);
++		if (!title) return res.status(400).json({ error: "title is required" });
++		const news = await News.create({
++			title,
++			description: clean(req.body.description, 5000),
++			isForAll: req.body.isForAll === "true" || req.body.isForAll === true,
++			college: req.user.college,
++			postedBy: req.user._id,
++			image: req.file ? req.file.location : "",
++		});
++		req.user.contributions += 1;
++		await req.user.save();
++		res.status(200).json({ message: "Sent to verification", news });
++	} catch (error) {
++		res.status(400).json({ error: error.message });
++	}
++});
++
++router.post("/addEvent", protectRoute, uploadImage, async (req, res) => {
++	try {
++		if (req.user.isBlocked) return res.status(403).json({ error: "Your Account is Blocked" });
++		const Name = clean(req.body.Name, 200);
++		if (!Name) return res.status(400).json({ error: "Name is required" });
++		const event = await Event.create({
++			Name,
++			description: clean(req.body.description, 5000),
++			college: req.user.college,
++			postedBy: req.user._id,
++			isForAll: req.body.isForAll === "true" || req.body.isForAll === true,
++			image: req.file ? req.file.location : "",
++		});
++		res.status(200).json({ message: "Sent to verification", event });
++	} catch (error) {
++		res.status(400).json({ error: error.message });
++	}
++});
+ 
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-        
+-    }
+-})
+-router.post("/addEvent",upload.single("image"),protectRoute,async(req,res)=>{
+-    try {
+-        const {Name,description,isForAll}=req.body
+-        const college=req.user.college
+-        const image=req.file ? req.file.location:""
+-        const event=new Event({Name,description,college,postedBy:req.user._id ,isForAll,image:image})
+-        await event.save()
+-        res.status(200).json({message:"Sent to verification",event})
+-    } catch (error) {
+-        res.status(400).json({error:error.message})
+-    }
+-})
+-router.get("/getNews",protectRoute,getNews);
+-router.get("/getEvents",protectRoute,getEvents);
+-router.post("/updateProfile",protectRoute,updateProfile);
+-router.get("/getProfile/:id",getProfile);
+-router.post("/createProject",protectRoute,createProject);
+-router.get("/getProjects",getProjects);
+-router.post("/deleteProject/:id",deleteProject);
++router.get("/getNews", protectRoute, getNews);
++router.get("/getEvents", protectRoute, getEvents);
++router.post("/updateProfile", protectRoute, updateProfile);
++router.get("/getProfile/:id", protectRoute, getProfile);
++router.post("/createProject", protectRoute, createProject);
++router.get("/getProjects", protectRoute, getProjects);
++router.post("/deleteProject/:id", protectRoute, deleteProject);
++router.post("/deleteNews/:id", protectRoute, deleteNews);
++router.post("/deleteEvent/:id", protectRoute, deleteEvent);
+ 
+-export default router
+\ No newline at end of file
++export default router;
+diff --git a/backend/utils/generateTokenAndSetCookie.js b/backend/utils/generateTokenAndSetCookie.js
+index d5a0e8f..2516a2c 100644
+--- a/backend/utils/generateTokenAndSetCookie.js
++++ b/backend/utils/generateTokenAndSetCookie.js
+@@ -1,17 +1,17 @@
+ import jwt from "jsonwebtoken";
+ 
+-export const generateTokenAndSetCookie = ( userId,res) => {
+-	console.log(userId);
+-	const token = jwt.sign({ userId }, process.env.JWT_SECRET, {
+-		expiresIn: "100d",
+-	});
++const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
++export const isProd = () => process.env.VITE_MODE === "PRODUCTION" || process.env.NODE_ENV === "production";
+ 
+-	res.cookie("token", token, {
+-		httpOnly: true,
+-		secure: process.env.VITE_MODE === "PRODUCTION",
+-		sameSite:  process.env.VITE_MODE === "PRODUCTION" ? "none" : "strict",
+-		maxAge: 30*24*60*60*1000
+-	});
++export const cookieOptions = () => ({
++	httpOnly: true,
++	secure: isProd(),
++	sameSite: isProd() ? "none" : "lax",
++	maxAge: THIRTY_DAYS_MS,
++});
+ 
++export const generateTokenAndSetCookie = (userId, res) => {
++	const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: "30d" });
++	res.cookie("token", token, cookieOptions());
+ 	return token;
+ };
+diff --git a/frontend/.env.example b/frontend/.env.example
+new file mode 100644
+index 0000000..bd1e162
+--- /dev/null
++++ b/frontend/.env.example
+@@ -0,0 +1,3 @@
++VITE_MODE=DEVELOPMENT
++VITE_API_DEV=http://localhost:5000
++VITE_API_PRODUCTION=https://YOUR-BACKEND-URL
+diff --git a/frontend/package.json b/frontend/package.json
+index a09d37a..09b184c 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -10,22 +10,16 @@
+     "preview": "vite preview"
+   },
+   "dependencies": {
+-    "@tailwindcss/vite": "^4.0.8",
+     "axios": "^1.7.3",
+-    "dotenv": "^16.4.7",
+     "framer-motion": "^11.3.21",
+-    "http": "^0.0.1-security",
+     "lucide-react": "^0.424.0",
+-    "mongoose": "^8.11.0",
+     "react": "^18.3.1",
+     "react-dom": "^18.3.1",
+     "react-helmet-async": "^2.0.5",
+     "react-hot-toast": "^2.4.1",
+     "react-icons": "^5.5.0",
+     "react-router-dom": "^6.29.0",
+-    "react-snap": "^1.23.0",
+     "react-toastify": "^11.0.5",
+-    "socket.io": "^4.8.1",
+     "socket.io-client": "^4.8.1",
+     "zustand": "^4.5.4"
+   },
+diff --git a/frontend/public/robot.txt b/frontend/public/robots.txt
+similarity index 100%
+rename from frontend/public/robot.txt
+rename to frontend/public/robots.txt
+diff --git a/frontend/src/App.jsx b/frontend/src/App.jsx
+index c041b40..83c3b55 100644
+--- a/frontend/src/App.jsx
++++ b/frontend/src/App.jsx
+@@ -4,7 +4,8 @@ import Chat from "./pages/Chat";
+ import Signup from "./pages/Signup";
+ import Home from "./pages/Home";
+ 
+-import { ToastContainer, toast } from 'react-toastify';
++import { ToastContainer } from 'react-toastify';
++import { Navigate } from "react-router-dom";
+ 
+ import { useAuthContext } from "./context/authContext.jsx";
+ import News from "./pages/News.jsx";
+@@ -19,20 +20,22 @@ import ContactUs from "./pages/ContactUs.jsx";
+ import PrivacyPolicy from "./pages/PrivacyPolicy.jsx";
+ 
+ function App() {
+-	const {authUser, setauthUser}=useAuthContext()	
++	const {authUser}=useAuthContext()
++	const guard = (el) => (authUser ? el : <Navigate to="/" replace />)
++	const adminOnly = (el) => (authUser?.isAdmin ? el : <Navigate to="/" replace />)
+ 	return (
+ 		<>
+ 
+ 			<Routes>
+ 				<Route path='/' element={ authUser?<Home/>	:  <Signup />} />
+-				<Route path='/news' element={<News/>} />
+-				<Route path='/study-zone' element={<StudyZone/>} />
+-				<Route path='/OnlyForAdmin' element={<Admin/>} />
+-				<Route path='/events' element={<Events/>} />
+-				<Route path='/chat' element={<Chat/>} />
++				<Route path='/news' element={guard(<News/>)} />
++				<Route path='/study-zone' element={guard(<StudyZone/>)} />
++				<Route path='/OnlyForAdmin' element={adminOnly(<Admin/>)} />
++				<Route path='/events' element={guard(<Events/>)} />
++				<Route path='/chat' element={guard(<Chat/>)} />
+ 				<Route path='/Leadboard' element={<Leadboard/>} />
+-				<Route path="/profile/:id" element={<ProfilePage />} />
+-				<Route path='/collabrate' element={<Collabrate/>} />
++				<Route path="/profile/:id" element={guard(<ProfilePage />)} />
++				<Route path='/collabrate' element={guard(<Collabrate/>)} />
+ 				<Route path='/about-us' element={<AboutUs/>} />
+ 				<Route path='/contact-us' element={<ContactUs/>} />
+ 				<Route path='/privacy-policy' element={<PrivacyPolicy/>} />
+diff --git a/frontend/src/context/DarkTheme.jsx b/frontend/src/context/DarkTheme.jsx
+index 3cc4fac..2421163 100644
+--- a/frontend/src/context/DarkTheme.jsx
++++ b/frontend/src/context/DarkTheme.jsx
+@@ -6,7 +6,7 @@ export const useDarkThemeContext=()=>{
+     return  useContext(DarkThemeContext)
+ }
+ export const DarkThemeContextProvider=({children})=>{
+-    const [isDark, setDark] = useState(localStorage.getItem("isDark")||false  );
++    const [isDark, setDark] = useState(localStorage.getItem("isDark")||"true"  );
+     return <DarkThemeContext.Provider value={{isDark, setDark}}>
+         {children}
+         </DarkThemeContext.Provider>
+diff --git a/frontend/src/context/authContext.jsx b/frontend/src/context/authContext.jsx
+index 65a2668..8b5e91f 100644
+--- a/frontend/src/context/authContext.jsx
++++ b/frontend/src/context/authContext.jsx
+@@ -1,14 +1,22 @@
+ import { createContext, useContext, useState } from "react";
+ 
+-export const AuthContext=createContext()
+-
+-export const useAuthContext=()=>{
+-    return  useContext(AuthContext)
+-}
+-export const AuthContextProvider=({children})=>{
+-    const [authUser, setauthUser] = useState(JSON.parse(localStorage.getItem("authUser"))||null );
+-    return <AuthContext.Provider value={{authUser,setauthUser}}>
+-        {children}
++export const AuthContext = createContext();
++
++export const useAuthContext = () => useContext(AuthContext);
++
++const readUser = () => {
++    try {
++        return JSON.parse(localStorage.getItem("authUser")) || null;
++    } catch {
++        return null;
++    }
++};
++
++export const AuthContextProvider = ({ children }) => {
++    const [authUser, setauthUser] = useState(readUser());
++    return (
++        <AuthContext.Provider value={{ authUser, setauthUser }}>
++            {children}
+         </AuthContext.Provider>
+-        
+-} 
+\ No newline at end of file
++    );
++};
+diff --git a/frontend/src/main.jsx b/frontend/src/main.jsx
+index 0ac7313..fb79c54 100644
+--- a/frontend/src/main.jsx
++++ b/frontend/src/main.jsx
+@@ -2,6 +2,8 @@ import React from "react";
+ import ReactDOM from "react-dom/client";
+ import App from "./App.jsx";
+ import "./index.css";
++import axios from "axios";
++axios.defaults.withCredentials = true;
+ import { BrowserRouter } from "react-router-dom";
+ import { AuthContextProvider } from "./context/authContext.jsx";
+ import {DarkThemeContextProvider} from "./context/DarkTheme.jsx"	
+diff --git a/frontend/src/pages/AboutUs.jsx b/frontend/src/pages/AboutUs.jsx
+index 9202e8a..8cbc754 100644
+--- a/frontend/src/pages/AboutUs.jsx
++++ b/frontend/src/pages/AboutUs.jsx
+@@ -4,7 +4,6 @@ import { useDarkThemeContext } from '../context/DarkTheme'
+ const AboutUs = () => {
+     const { isDark, setDark } = useDarkThemeContext()
+     useEffect(() => {
+-        console.log(isDark)
+     }, [])
+   return<div className={isDark === "false" ? "bg-black h-screen" : "bg-white h-screen"}>
+     <button className="text-black z-100">
+diff --git a/frontend/src/pages/Admin.jsx b/frontend/src/pages/Admin.jsx
+index a2e3750..ab2bc97 100644
+--- a/frontend/src/pages/Admin.jsx
++++ b/frontend/src/pages/Admin.jsx
+@@ -1,5 +1,6 @@
+ import React, { useState } from 'react'
+ import axios from "axios"
++import { toast } from "react-toastify"
+ const Admin = () => {
+     
+     // const API="http://localhost:5000"
+@@ -16,34 +17,23 @@ const Admin = () => {
+         try {
+             e.preventDefault()
+             const res= await axios.post(`${API}/api/admin/addMeet`,{
+-                    withCredentials:true,
+                 name:meetName,
+-                link:meetLink   
+-                    
+-            })
+-            const data=res.data
+-            console.log(data);
++                link:meetLink
++            },{withCredentials:true})
++            toast.success("Meet added"); setMeetName(""); setMeetLink("")
+         } catch (error) {
+-            console.log(error);
++            toast.error(error.response?.data?.error || "Failed");
+             
+         }
+     }
+     const addCollege=async (e)=>{
+         try {
+             e.preventDefault()
+-            const res= await axios.post(`${API}/api/admin/addCollege`,{
+-                // method:"POST",
+-                // headers: {
+-                //     'Content-Type': 'application/json'
+-                //   },
+-                // body:JSON.stringify({name:collegeName}) 
+-                 withCredentials:true,
+-                name:collegeName     
+-            })
++            const res= await axios.post(`${API}/api/admin/addCollege`,{ name:collegeName },{ withCredentials:true })
+ 
+-            console.log(res.data);
++            toast.success("College added"); setCollegeName("")
+         } catch (error) {
+-            console.log(error);
++            toast.error(error.response?.data?.error || "Failed");
+             
+         }
+     }
+diff --git a/frontend/src/pages/Chat.jsx b/frontend/src/pages/Chat.jsx
+index 5d10441..8ae740c 100644
+--- a/frontend/src/pages/Chat.jsx
++++ b/frontend/src/pages/Chat.jsx
+@@ -19,7 +19,6 @@ import { MdOutlineRestartAlt } from "react-icons/md";
+ //
+ 
+ const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
+-const socket = io(API);
+ 
+ function Chat() {
+   // newww 
+@@ -35,7 +34,9 @@ function Chat() {
+   const { isDark } = useDarkThemeContext()
+   const [typing, setTyping] = useState(false);
+   const messagesRef = useRef(null);
+-  const [mute, setMute] = useState(false);
++  const [mute] = useState(false);
++  const muteRef = useRef(mute);
++  const socketRef = useRef(null);
+   // Scroll to bottom whenever a new message is added
+   useEffect(() => {
+     if (messagesRef.current) {
+@@ -43,6 +44,9 @@ function Chat() {
+     }
+   }, [messages]);
+   useEffect(() => {
++    // Create the socket only while this page is mounted
++    const socket = io(API, { withCredentials: true });
++    socketRef.current = socket;
+     socket.emit("joinQueue"); // Join queue when component loads
+ 
+     socket.on("matched", (partnerId) => {
+@@ -51,9 +55,12 @@ function Chat() {
+     socket.on("typing", () => {
+       setTyping(true);
+     });
++    socket.on("typing_stop", () => {
++      setTyping(false);
++    });
+     socket.on("message", (data) => {
+       setTyping(false)
+-      if (!mute) {
++      if (!muteRef.current) {
+         const audio = new Audio(newMessage);
+         audio.play();
+       }
+@@ -68,11 +75,8 @@ function Chat() {
+ 
+     return () => {
+       socket.emit("leaveChat"); // Leave chat before unmounting
+-      socket.off("matched");
+-      socket.off("message");
+-      socket.off("partnerLeft");
+-      socket.off("typing");
+-      socket.off("typing stop");
++      socket.removeAllListeners();
++      socket.disconnect();
+     };
+   }, []);
+ 
+@@ -82,7 +86,8 @@ function Chat() {
+         const audio = new Audio(sendSound);
+         audio.play();
+       }
+-      socket.emit("message", { receiver: partner, message });
++      socketRef.current?.emit("message", { receiver: partner, message });
++      socketRef.current?.emit("typing_stop");
+       setMessages((prev) => [...prev, { sender: "You", message }]);
+       setMessage("");
+       inputRef.current?.focus(); // Focus back on the input field after sending a message
+@@ -90,13 +95,13 @@ function Chat() {
+   };
+   const typingHandle = (e) => {
+     if (e.target.value !== "") {
+-      socket.emit("typing", partner)
++      socketRef.current?.emit("typing")
+     } else {
+-      socket.emit("typing stop", partner)
++      socketRef.current?.emit("typing_stop")
+     }
+   }
+   const handleLeaveChat = () => {
+-    socket.emit("leaveChat");
++    socketRef.current?.emit("leaveChat");
+     window.location.href="/chat";
+     
+   }
+@@ -122,7 +127,7 @@ function Chat() {
+               type="text"
+               ref={inputRef}
+               value={message}
+-              onChange={(e) => { setMessage(e.target.value); if(e.target.value!==""){typingHandle(e);}}} 
++              onChange={(e) => { setMessage(e.target.value); typingHandle(e);}} 
+               className={isDark === "false" ? "m-auto w-[80%] bg-black text-white h-10 text-xl outline-none border-[1px] border-white rounded-lg p-2 " : "m-auto w-[80%] bg-white text-black h-10 text-xl outline-none border-[1px] border-black rounded-lg p-2 "}
+               onKeyDown={(e) => e.key === "Enter" && sendMessage()}
+               id="msginput"
+diff --git a/frontend/src/pages/Collabrate.jsx b/frontend/src/pages/Collabrate.jsx
+index 5357b9e..24c0580 100644
+--- a/frontend/src/pages/Collabrate.jsx
++++ b/frontend/src/pages/Collabrate.jsx
+@@ -26,7 +26,6 @@ const Collabrate = () => {
+       const data = res.data;
+       setLoading(false);
+       setprojects(data.projects.reverse());
+-      console.log(projects);
+     };
+     getProjects();
+   }, []);
+@@ -55,11 +54,8 @@ const Collabrate = () => {
+       });
+   };
+   const deleteProject = async (id) => {
+-    const res = await axios.post(`${API}/api/user/deleteProject/${id}`, {
+-      withCredentials: true,
+-    });
++    const res = await axios.post(`${API}/api/user/deleteProject/${id}`, {}, { withCredentials: true });
+     const data = await res.data;
+-    console.log(data);
+     window.location.reload();
+   };
+ 
+diff --git a/frontend/src/pages/ContactUs.jsx b/frontend/src/pages/ContactUs.jsx
+index 8c04510..a7a7a15 100644
+--- a/frontend/src/pages/ContactUs.jsx
++++ b/frontend/src/pages/ContactUs.jsx
+@@ -7,7 +7,6 @@ const ContactUs = () => {
+   const { isDark } = useDarkThemeContext();
+ 
+   useEffect(() => {
+-    console.log(isDark);
+   }, []);
+ 
+   const isDarkMode = isDark === 'false';
+diff --git a/frontend/src/pages/Events.jsx b/frontend/src/pages/Events.jsx
+index a62d853..e4ad31d 100644
+--- a/frontend/src/pages/Events.jsx
++++ b/frontend/src/pages/Events.jsx
+@@ -7,7 +7,6 @@ import { CiHome } from "react-icons/ci";
+ import { useDarkThemeContext } from '../context/DarkTheme';
+ import { MdDelete } from "react-icons/md";
+ import { useAuthContext } from '../context/authContext';
+-import { set } from 'mongoose';
+ import { toast } from 'react-toastify';
+ const Events = () => {
+   const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
+@@ -27,7 +26,6 @@ const Events = () => {
+       const res = await axios.get(`${API}/api/user/getEvents`, {withCredentials:true
+       })
+       const eventArray=res.data.events?.reverse()
+-      console.log(eventArray)
+       toast.success("Latest Events Fetched",{position:"top-center", autoClose: 500 , className:"custom-toast"});
+       setLoading(false);
+ 
+@@ -38,18 +36,12 @@ const Events = () => {
+     getEvents()
+   }, [])
+   const deleteEvent = async (id) => {
+-    const res = await axios.post(`${API}/api/admin/deleteEvent/${id}`, {
+-      withCredentials:true
+-    })
++    const res = await axios.post(`${API}/api/user/deleteEvent/${id}`, {}, { withCredentials: true })
+     toast.success("Event Deleted",{position:"top-center", autoClose: 500 , className:"custom-toast"});
+-    console.log(res.data)
+     window.location.reload();
+   }
+   const verifyEvent = async (id) => {
+-    const res = await axios.post(`${API}/api/admin/verifyEvent/${id}`, {
+-      withCredentials:true
+-    })
+-    console.log(res.data)
++    const res = await axios.post(`${API}/api/admin/verifyEvent/${id}`, {}, { withCredentials: true })
+     window.location.reload();
+   }
+   const submit = async (e) => {
+@@ -67,7 +59,6 @@ const Events = () => {
+     const res= await axios.post(`${API}/api/user/addEvent`, formData, {
+       withCredentials :true
+     }).then((res) => {
+-      console.log(res.data); // Display server success message
+       toast.success(res.data.message,{position:"top-center", autoClose: 700 , className:"custom-toast"});
+       window.location.reload();
+     }).catch((error) => {
+diff --git a/frontend/src/pages/Home.jsx b/frontend/src/pages/Home.jsx
+index ef4118c..e2b20a1 100644
+--- a/frontend/src/pages/Home.jsx
++++ b/frontend/src/pages/Home.jsx
+@@ -20,7 +20,7 @@ const Home = () => {
+ 
+   const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
+   const { isDark, setDark } = useDarkThemeContext()
+-  const { authUser,setAuthUser } = useAuthContext();
++  const { authUser, setauthUser } = useAuthContext();
+   
+   const [isSideBarOn, setIsSideBarOn] = useState(false);
+   const SwitchDarkMode=()=>{
+@@ -43,12 +43,10 @@ const Home = () => {
+ 
+   // }, []);
+   useEffect(() => {
+-    console.log(import.meta.env.VITE_MODE);
+   
+     const refreshToken = async () => {
+       try {
+         const res = await axios.post(`${API}/api/auth/refreshToken`, {}, { withCredentials: true });
+-        console.log(res.data);
+         localStorage.setItem("lastTokenRefresh", Date.now());
+       } catch (error) {
+         console.error("Token refresh failed:", error);
+@@ -64,7 +62,6 @@ const Home = () => {
+         // If never refreshed before or 10 days have passed
+         refreshToken();
+       } else {
+-        console.log("Token refresh not required yet.");
+       }
+     };
+   
+@@ -72,14 +69,12 @@ const Home = () => {
+   
+   }, []);
+   
+-  const logout =  (e) => {
+-    localStorage.setItem("authUser",null)
+-    setAuthUser(null)
+-    window.location.href="/"
+-
+-
++  const logout = async () => {
++    try { await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true }) } catch {}
++    localStorage.removeItem("authUser")
++    setauthUser(null)
++    window.location.href = "/"
+   }
+-  console.log(isDark)
+   return (
+     <div> 
+     <button  onClick={()=>setIsSideBarOn(true)} className={isDark==="false" ? "text-white absolute   p-2 rounded-lg    top-2 left-0  bg-none  font-bold  " : "text-black absolute  p-2 rounded-lg    top-2 left-0  bg-none font-bold   "}><CiCircleMore className='text-3xl'/>  </button>
+diff --git a/frontend/src/pages/Leadboard.jsx b/frontend/src/pages/Leadboard.jsx
+index 715f2df..3efe809 100644
+--- a/frontend/src/pages/Leadboard.jsx
++++ b/frontend/src/pages/Leadboard.jsx
+@@ -17,7 +17,6 @@ const Leadboard = () => {
+                 const res = await axios.get(`${API}/api/admin/getLeadboard`)
+                 setLeadboard(res.data)
+             } catch (error) {
+-                console.log(error)
+             }
+         }
+         getLeadboard()
+diff --git a/frontend/src/pages/News.jsx b/frontend/src/pages/News.jsx
+index b9bb72f..945a141 100644
+--- a/frontend/src/pages/News.jsx
++++ b/frontend/src/pages/News.jsx
+@@ -29,7 +29,6 @@ const News = () => {
+       const res = await axios.get(`${API}/api/user/getNews`, {
+         withCredentials: true,
+       });
+-      console.log(res.data);
+       setnews(res.data?.news.reverse());
+       toast.success("Latest Insights Fetched",{position:"top-center", autoClose: 500 , className:"custom-toast"});
+       setLoading(false);
+@@ -39,31 +38,19 @@ const News = () => {
+   const verifyNews = async (id) => {
+     const res = await axios.post(
+       `${API}/api/admin/verifyNews/${id}`,
+-      { withCredentials: true },
+-      {
+-        method: "POST",
+-        headers: {
+-          "Content-Type": "application/json",
+-        },
+-      }
++      {},
++      { withCredentials: true }
+     );
+     const data = res.data;
+-    console.log(data);
+     window.location.reload();
+   };
+   const deleteNews = async (id) => {
+     const res = await axios.post(
+-      `${API}/api/admin/deleteNews/${id}`,
+-      { withCredentials: true },
+-      {
+-        method: "POST",
+-        headers: {
+-          "Content-Type": "application/json",
+-        },
+-      }
++      `${API}/api/user/deleteNews/${id}`,
++      {},
++      { withCredentials: true }
+     );
+     const data = res.data;
+-    console.log(data);
+     toast.success("News Deleted",{position:"top-center", autoClose: 500 , className:"custom-toast"});
+     window.location.reload();
+   };
+diff --git a/frontend/src/pages/PrivacyPolicy.jsx b/frontend/src/pages/PrivacyPolicy.jsx
+index e076e10..bf44c81 100644
+--- a/frontend/src/pages/PrivacyPolicy.jsx
++++ b/frontend/src/pages/PrivacyPolicy.jsx
+@@ -6,7 +6,6 @@ const PrivacyPolicy = () => {
+   const { isDark } = useDarkThemeContext();
+ 
+   useEffect(() => {
+-    console.log(isDark);
+   }, []);
+ 
+   const isDarkMode = isDark === 'false';
+diff --git a/frontend/src/pages/ProfilePage.jsx b/frontend/src/pages/ProfilePage.jsx
+index d1f7d5d..861a4dd 100644
+--- a/frontend/src/pages/ProfilePage.jsx
++++ b/frontend/src/pages/ProfilePage.jsx
+@@ -27,15 +27,14 @@ const ProfilePage = () => {
+       });
+       const data = await res.data;
+       setUser(data.user);
+-      console.log(data);
+     };
+     getProfile();
+   }, []);
+-  const logout = (e) => {
+-    localStorage.setItem("authUser", null);
++  const logout = async () => {
++    try { await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true }); } catch {}
++    localStorage.removeItem("authUser");
+     setauthUser(null);
+     window.location.replace("/");
+-
+   };
+   const handleBlockUser = async () => {
+     const res = await axios.post(
+@@ -43,8 +42,7 @@ const ProfilePage = () => {
+       {},
+       { withCredentials: true }
+     );
+-    const data = res.data;
+-    console.log(data);
++    toast.success(res.data.message || "User blocked", { position: "top-center", autoClose: 700 });
+   };
+   const updateProfile = async (e) => {
+     e.preventDefault();
+diff --git a/frontend/src/pages/Signup.jsx b/frontend/src/pages/Signup.jsx
+index 5b49272..94937de 100644
+--- a/frontend/src/pages/Signup.jsx
++++ b/frontend/src/pages/Signup.jsx
+@@ -1,7 +1,6 @@
+ import React, { useEffect, useState } from 'react'
+ import axios from 'axios';
+ import { useAuthContext } from '../context/authContext';
+-import { set } from 'mongoose';
+ import dialogue from '../assets/dialogue.jpg'
+ // import { useDarkThemeContext } from '../context/DarkTheme';
+ // import { useDarkThemeContext } from '../context/DarkTheme';
+@@ -26,22 +25,23 @@ const Signup = () => {
+   const [username2, setUsername] = useState("");
+   const [password2, setPassword] = useState("");
+   useEffect(() => {
+-    const username = "User" + Date.now() + Math.floor(Math.random() * 1000);
+-    const password = "Password" + Date.now() + Math.floor(Math.random() * 1000);
+-    setUsername(username);
+-    
+-    setPassword(password);
+-    console.log(username, password)
++    // Cryptographically random credentials (account is anonymous by design)
++    const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
++    setUsername("User" + rand(4));
++    setPassword(rand(16));
+   }, [])
+   // const {setDark}=useDarkThemeContext()
+   useEffect(() => {
+     setIsLoading(true)
+     const getCollleges = async () => {
+-      const res = await axios.get(`${API}/api/admin/getClg`)
+-      console.log(res.data)
+-      
+-      setcolleges(res.data.colleges.sort((a, b) => a.name.localeCompare(b.name)))
+-      setIsLoading(false)
++      try {
++        const res = await axios.get(`${API}/api/admin/getClg`)
++        setcolleges(res.data.colleges.sort((a, b) => a.name.localeCompare(b.name)))
++      } catch {
++        toast.error("Could not load colleges. Please refresh.", { position: "top-center" })
++      } finally {
++        setIsLoading(false)
++      }
+     }
+ 
+     getCollleges()
+@@ -52,16 +52,17 @@ const Signup = () => {
+     const username = username2;
+     const password = password2;
+     const college = e.target[2].value;
+-    const response = await axios.post(`${API}/api/auth/signup`, { username, password, college }, { withCredentials: true });
+-    console.log(response.data)
+-    if (response.data.error) {
+-      toast.error(response.data.error,{position:"top-center", autoClose: 500 , className:"custom-toast"} );
+-
+-    } else {
++    if (!college || college === "SELECT") {
++      toast.error("Please select your college", { position: "top-center", autoClose: 1500 });
++      return;
++    }
++    try {
++      const response = await axios.post(`${API}/api/auth/signup`, { username, password, college }, { withCredentials: true });
+       localStorage.setItem("authUser", JSON.stringify(response.data.user));
+       setauthUser(response.data.user);
+-      toast.success("signed up successfully",{position:"top-center", autoClose: 500 , className:"custom-toast"} );
+-      localStorage.setItem("mbTheme", false)
++      toast.success("signed up successfully", { position: "top-center", autoClose: 500, className: "custom-toast" });
++    } catch (err) {
++      toast.error(err.response?.data?.error || "Signup failed", { position: "top-center", autoClose: 1500, className: "custom-toast" });
+     }
+   }
+ 
+diff --git a/frontend/src/pages/StudyZone.jsx b/frontend/src/pages/StudyZone.jsx
+index dfa9c6a..3d203f6 100644
+--- a/frontend/src/pages/StudyZone.jsx
++++ b/frontend/src/pages/StudyZone.jsx
+@@ -21,21 +21,17 @@ const StudyZone = () => {
+             try {
+                 const res = await axios.get(`${API}/api/user/getMeet`,{withCredentials:true})
+ 
+-                console.log(res.data);
+                 setMeetZone(res.data.meet);
+                 toast.success("maintain silence 🤫", { position: "top-center", autoClose: 500, className: "custom-toast" });    
+             } catch (error) {
+-                console.log(error);
+             }
+         }
+         getNews()
+     }, [])
+ 
+     const deleteMeet = async (id) => {
+-        const res = await axios.post(`${API}/api/admin/deleteMeet/${id}`,{withCredentials:true})
+-
+-        const data = await res.json()
+-        console.log(data);
++        const res = await axios.post(`${API}/api/admin/deleteMeet/${id}`,{},{withCredentials:true})
++        setMeetZone((prev)=>prev.filter((m)=>m._id!==id))
+     }
+     return (
+         <div className={isDark==="false" ? 'bg-black min-h-screen ' : "bg-white min-h-screen"}  >

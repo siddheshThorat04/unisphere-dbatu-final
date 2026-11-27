@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import axios from 'axios';
 import { useAuthContext } from '../context/authContext';
-import { set } from 'mongoose';
 import dialogue from '../assets/dialogue.jpg'
 // import { useDarkThemeContext } from '../context/DarkTheme';
 // import { useDarkThemeContext } from '../context/DarkTheme';
@@ -26,22 +25,23 @@ const Signup = () => {
   const [username2, setUsername] = useState("");
   const [password2, setPassword] = useState("");
   useEffect(() => {
-    const username = "User" + Date.now() + Math.floor(Math.random() * 1000);
-    const password = "Password" + Date.now() + Math.floor(Math.random() * 1000);
-    setUsername(username);
-    
-    setPassword(password);
-    console.log(username, password)
+    // Cryptographically random credentials (account is anonymous by design)
+    const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+    setUsername("User" + rand(4));
+    setPassword(rand(16));
   }, [])
   // const {setDark}=useDarkThemeContext()
   useEffect(() => {
     setIsLoading(true)
     const getCollleges = async () => {
-      const res = await axios.get(`${API}/api/admin/getClg`)
-      console.log(res.data)
-      
-      setcolleges(res.data.colleges.sort((a, b) => a.name.localeCompare(b.name)))
-      setIsLoading(false)
+      try {
+        const res = await axios.get(`${API}/api/admin/getClg`)
+        setcolleges(res.data.colleges.sort((a, b) => a.name.localeCompare(b.name)))
+      } catch {
+        toast.error("Could not load colleges. Please refresh.", { position: "top-center" })
+      } finally {
+        setIsLoading(false)
+      }
     }
 
     getCollleges()
@@ -52,16 +52,17 @@ const Signup = () => {
     const username = username2;
     const password = password2;
     const college = e.target[2].value;
-    const response = await axios.post(`${API}/api/auth/signup`, { username, password, college }, { withCredentials: true });
-    console.log(response.data)
-    if (response.data.error) {
-      toast.error(response.data.error,{position:"top-center", autoClose: 500 , className:"custom-toast"} );
-
-    } else {
+    if (!college || college === "SELECT") {
+      toast.error("Please select your college", { position: "top-center", autoClose: 1500 });
+      return;
+    }
+    try {
+      const response = await axios.post(`${API}/api/auth/signup`, { username, password, college }, { withCredentials: true });
       localStorage.setItem("authUser", JSON.stringify(response.data.user));
       setauthUser(response.data.user);
-      toast.success("signed up successfully",{position:"top-center", autoClose: 500 , className:"custom-toast"} );
-      localStorage.setItem("mbTheme", false)
+      toast.success("signed up successfully", { position: "top-center", autoClose: 500, className: "custom-toast" });
+    } catch (err) {
+      toast.error(err.response?.data?.error || "Signup failed", { position: "top-center", autoClose: 1500, className: "custom-toast" });
     }
   }
 
