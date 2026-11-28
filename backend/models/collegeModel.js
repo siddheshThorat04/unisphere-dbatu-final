@@ -3,7 +3,9 @@ import  mongoose from "mongoose"
 const collegeSchema = new mongoose.Schema({
     name: {
         type: String,
-        required: true
+        required: true,
+        trim: true,
+        unique: true
     },
     leadboard:[{
         type: mongoose.Schema.Types.ObjectId,
@@ -11,5 +13,6 @@ const collegeSchema = new mongoose.Schema({
     }],
 })  
 
+collegeSchema.index({ name: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } })
 const College=mongoose.model('College', collegeSchema) 
 export default College

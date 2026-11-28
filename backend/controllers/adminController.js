@@ -15,6 +15,8 @@ export const addCollege = async (req, res) => {
 	try {
 		const name = String(req.body?.name || "").trim();
 		if (!name) return res.status(400).json({ error: "name is required" });
+		const exists = await College.findOne({ name }).collation({ locale: "en", strength: 2 });
+		if (exists) return res.status(409).json({ error: "College already exists" });
 		const college = await College.create({ name });
 		res.status(201).json(college);
 	} catch (error) { fail(res, error); }
@@ -35,7 +37,7 @@ export const addMeet = async (req, res) => {
 // Public: needed on the signup page before login.
 export const getColleges = async (req, res) => {
 	try {
-		const colleges = await College.find().select("name");
+		const colleges = await College.find().select("name").sort({ name: 1 });
 		res.status(200).json({ colleges });
 	} catch (error) { fail(res, error); }
 };
