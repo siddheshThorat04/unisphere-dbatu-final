@@ -1,194 +1,126 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import dp from "../assets/dp.png";
-import { FaUniversity } from "react-icons/fa";
-import { FaInstagram } from "react-icons/fa";
-import { useAuthContext } from "../context/authContext";
-import { IoIosLogOut } from "react-icons/io";
-import { GoHome } from "react-icons/go";
 import axios from "axios";
-import { useDarkThemeContext } from "../context/DarkTheme";
 import { toast } from "react-toastify";
-const ProfilePage = () => {
-  // const API = "http://localhost:5000"
-  const API =
-    import.meta.env.VITE_MODE === "DEVELOPMENT"
-      ? import.meta.env.VITE_API_DEV
-      : import.meta.env.VITE_API_PRODUCTION;
+import { FaUniversity } from "react-icons/fa";
+import { MdLogout, MdBlock, MdEdit } from "react-icons/md";
+import dp from "../assets/dp.png";
+import { useAuthContext } from "../context/authContext";
+import { API, toastOpts, errMsg } from "../lib/api";
+import { PageShell, Card, Button, TextInput, SkeletonCard, ErrorState, Pill, useTheme } from "../components/ui";
 
-  const userId = useParams().id;
-  const [user, setUser] = useState();
+const ProfilePage = () => {
+  const { id: userId } = useParams();
   const { authUser, setauthUser } = useAuthContext();
-  const { isDark } = useDarkThemeContext();
+  const { t } = useTheme();
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [username, setUsername] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await axios.get(`${API}/api/user/getProfile/${userId}`, { withCredentials: true });
+      setUser(res.data.user);
+      setError(false);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [userId]);
   useEffect(() => {
-    const getProfile = async () => {
-      const res = await axios.get(`${API}/api/user/getProfile/` + userId, {
-        withCredentials: true,
-      });
-      const data = await res.data;
-      setUser(data.user);
-    };
-    getProfile();
-  }, []);
+    load();
+  }, [load]);
+
+  const isSelf = user && authUser && user._id === authUser._id;
+
   const logout = async () => {
-    try { await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true }); } catch {}
+    try {
+      await axios.post(`${API}/api/auth/logout`, {}, { withCredentials: true });
+    } catch {}
     localStorage.removeItem("authUser");
     setauthUser(null);
     window.location.replace("/");
   };
-  const handleBlockUser = async () => {
-    const res = await axios.post(
-      `${API}/api/admin/block-user/${userId}`,
-      {},
-      { withCredentials: true }
-    );
-    toast.success(res.data.message || "User blocked", { position: "top-center", autoClose: 700 });
+
+  const blockUser = async () => {
+    if (!window.confirm(`Block ${user.username}?`)) return;
+    try {
+      const res = await axios.post(`${API}/api/admin/block-user/${userId}`, {}, { withCredentials: true });
+      toast.success(res.data.message || "User blocked", toastOpts);
+      load();
+    } catch (e) {
+      toast.error(errMsg(e, "Could not block user"), toastOpts);
+    }
   };
+
   const updateProfile = async (e) => {
     e.preventDefault();
-    const username = e.target[0].value.trim();
-    if (!username) {
-      alert("Username cannot be empty!");
-      return;
-    }
-    //   const res = await axios.post(
-    //     `${API}/api/user/updateProfile`,
-    //     { username },
-    //     { withCredentials: true }
-    //   );
-    //   if(res.data.error) {
-    //     console.log("error",res.data.error);
-    //     return;
-    // }else{
-
-    //   localStorage.setItem("authUser", JSON.stringify(res.data.user));
-    //   setauthUser(res.data.user);
-    //   toast.success("username changed");
-    // }
+    const next = username.trim();
+    if (!next) return toast.error("Username cannot be empty", toastOpts);
+    setSaving(true);
     try {
-      const res = await axios.post(
-        `${API}/api/user/updateProfile`,
-        { username },
-        { withCredentials: true }
-      );
-      // Successful request (200 OK)
+      const res = await axios.post(`${API}/api/user/updateProfile`, { username: next }, { withCredentials: true });
       localStorage.setItem("authUser", JSON.stringify(res.data.user));
       setauthUser(res.data.user);
-      toast.success("Profile updated!",{position:"top-center", autoClose: 700 , className:"custom-toast"});
-        window.location.reload();
+      setUser((u) => ({ ...u, username: res.data.user.username }));
+      setUsername("");
+      toast.success("Profile updated", toastOpts);
     } catch (err) {
-      if (err.response && err.response.data?.error) {
-        toast.error(err.response.data.error,{position:"top-center", autoClose: 700 , className:"custom-toast"}); // Shows "Username Taken"
-      } else {
-        toast.error("Something went wrong!" ,{position:"top-center", autoClose: 700 , className:"custom-toast"});
-      }
+      toast.error(errMsg(err, "Could not update"), toastOpts);
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div
-      className={
-        isDark === "false" ? "profile bg-black" : "profile bg-white  h-screen "
-      }
-    >
-      <button className="HomeButton">
-        <GoHome
-          onClick={() => (window.location.href = "/")}
-          className={isDark === "false" ? "text-white" : "text-black"}
-        />
-      </button>
-      <div
-        className={
-          isDark === "false"
-            ? "profileHeader border-white "
-            : "profileHeader border-black  "
-        }
-      >
-        <img src={dp} alt="" />
-        <div className="name_and_insta">
-          <h1
-            className={
-              isDark === "false"
-                ? "text-white  w-[250px] overflow-auto"
-                : "text-black  w-[250px] overflow-auto"
-            }
-          >
-            {user?.username}
-          </h1>
-          {user?.instagramLink && (
-            <a href={user?.instagramLink} target="_blank" className="instagram">
-              <FaInstagram className="instaIcon" />{" "}
-              <span
-                className={isDark === "false" ? "text-black" : "text-white"}
-              >
-                {" "}
-                instagram.com
-              </span>{" "}
-            </a>
+    <PageShell title="Profile">
+      {loading && <SkeletonCard image={false} />}
+      {!loading && error && <ErrorState text="Couldn't load this profile" onRetry={load} />}
+      {!loading && user && (
+        <div className="space-y-4">
+          <Card className="p-6 text-center">
+            <img src={dp} alt="" className="mx-auto h-24 w-24 rounded-full object-cover" />
+            <h2 className="mt-4 break-words text-2xl font-semibold" style={{ fontFamily: '"News Cycle", sans-serif' }}>{user.username}</h2>
+            <p className={`mt-1 flex items-center justify-center gap-2 text-sm ${t.muted}`}>
+              <FaUniversity /> {user.college?.name || "—"}
+            </p>
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <Pill tone="green">{user.contributions ?? 0} contributions</Pill>
+              {user.isBlocked && <Pill tone="amber">Blocked</Pill>}
+            </div>
+          </Card>
+
+          {isSelf && (
+            <Card className="p-5">
+              <form onSubmit={updateProfile}>
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <MdEdit /> Change username
+                </label>
+                <div className="mt-2 flex gap-2">
+                  <TextInput value={username} onChange={(e) => setUsername(e.target.value)} maxLength={15} placeholder={user.username} />
+                  <Button type="submit" disabled={saving || !username.trim()}>{saving ? "…" : "Save"}</Button>
+                </div>
+              </form>
+            </Card>
+          )}
+
+          {isSelf && (
+            <Button variant="ghost" className="w-full !py-3" onClick={logout}>
+              <MdLogout className="text-lg" /> Log out
+            </Button>
+          )}
+          {authUser?.isAdmin && !isSelf && !user.isBlocked && (
+            <Button variant="danger" className="w-full !py-3" onClick={blockUser}>
+              <MdBlock className="text-lg" /> Block user
+            </Button>
           )}
         </div>
-      </div>
-      <div className="profileDetails">
-        <FaUniversity
-          className={isDark === "false" ? "text-white" : "text-black"}
-        />
-        <h4 className={isDark === "false" ? "text-white" : "text-black"}>
-          {user?.college.name}
-        </h4>
-      </div>
-      {user?._id == authUser._id && (
-        <div className="updateProfile">
-          <form onSubmit={updateProfile} className="updateForm">
-            {" "}
-            <input
-              type="text"
-              placeholder="Update Username"
-              maxLength={15}
-              className={
-                isDark === "false"
-                  ? "text-red-500 "
-                  : "text-black  outline  bg-transparent"
-              }
-            />{" "}
-            <button
-              type="submit"
-              className={
-                isDark === "false"
-                  ? "updateButton text-black bg-blue-300"
-                  : " bg-blue-800 text-white tracking-widest"
-              }
-              id="updateButton"
-            >
-              Update
-            </button>{" "}
-          </form>
-        </div>
       )}
-      {user?.contributions && (
-        <h3
-          className={
-            isDark === "false" ? "contributions text-white" : "text-black"
-          }
-        >
-          Contributions: {user?.contributions}
-        </h3>
-      )}
-      <button className="logoutButton2">
-        <IoIosLogOut
-          onClick={logout}
-          className={isDark === "false" ? "text-white" : "text-black"}
-        />{" "}
-        <h4 className={isDark === "false" ? "text-white" : "text-black"}>
-          {" "}
-          Logout
-        </h4>{" "}
-      </button>
-      {authUser.isAdmin && (
-        <button className="text-red-500" onClick={handleBlockUser}>
-          Block
-        </button>
-      )}
-    </div>
+    </PageShell>
   );
 };
 

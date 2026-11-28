@@ -1,65 +1,75 @@
-import React, { useState } from 'react'
-import axios from "axios"
-import { toast } from "react-toastify"
+import React, { useState } from "react";
+import axios from "axios";
+import { toast } from "react-toastify";
+import { API, toastOpts, errMsg } from "../lib/api";
+import { PageShell, Card, Button, Field, TextInput } from "../components/ui";
+
 const Admin = () => {
-    
-    // const API="http://localhost:5000"
-    
-  const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
-    const [isAddingCollege, setIsAddingCollege] = useState(false);
-    const [collegeName, setCollegeName] = useState('');
-    const [isAddingMeet, setIsAddingMeet] = useState(false);
-    const [meetLink, setMeetLink] = useState('');
-    const [meetName, setMeetName] = useState('');
-    
-    const addMeet=async (e)=>{
+  const [collegeName, setCollegeName] = useState("");
+  const [meetName, setMeetName] = useState("");
+  const [meetLink, setMeetLink] = useState("");
+  const [busy, setBusy] = useState(false);
 
-        try {
-            e.preventDefault()
-            const res= await axios.post(`${API}/api/admin/addMeet`,{
-                name:meetName,
-                link:meetLink
-            },{withCredentials:true})
-            toast.success("Meet added"); setMeetName(""); setMeetLink("")
-        } catch (error) {
-            toast.error(error.response?.data?.error || "Failed");
-            
-        }
+  const run = async (fn, okMsg, reset) => {
+    setBusy(true);
+    try {
+      await fn();
+      toast.success(okMsg, toastOpts);
+      reset();
+    } catch (e) {
+      toast.error(errMsg(e, "Failed"), toastOpts);
+    } finally {
+      setBusy(false);
     }
-    const addCollege=async (e)=>{
-        try {
-            e.preventDefault()
-            const res= await axios.post(`${API}/api/admin/addCollege`,{ name:collegeName },{ withCredentials:true })
+  };
 
-            toast.success("College added"); setCollegeName("")
-        } catch (error) {
-            toast.error(error.response?.data?.error || "Failed");
-            
-        }
-    }
-    return (
-        <>
-            {isAddingCollege && <  form  onSubmit={addCollege}   className='addPostForm'  >
-                
-                <input type="text" className='Newsinputs' value={collegeName} onChange={(e) => setCollegeName(e.target.value)} placeholder='College Name' />
-                <button type="submit" className='submitbtn' >submit</button>
-            </form>}
-            {isAddingMeet && <  form className='addPostForm' onSubmit={addMeet}    >
-                <input type="text" className='Newsinputs' value={meetName} onChange={(e) => setMeetName(e.target.value)} placeholder='Meet Name' />
-                <input type="text" className='Newsinputs' value={meetLink} onChange={(e) => setMeetLink(e.target.value)}  placeholder='Enter the meet Link'  />
-                <button type="submit" className='submitbtn'   >submit</button>
-            </form>}
+  const addCollege = (e) => {
+    e.preventDefault();
+    run(
+      () => axios.post(`${API}/api/admin/addCollege`, { name: collegeName }, { withCredentials: true }),
+      "College added",
+      () => setCollegeName("")
+    );
+  };
+  const addMeet = (e) => {
+    e.preventDefault();
+    run(
+      () => axios.post(`${API}/api/admin/addMeet`, { name: meetName, link: meetLink }, { withCredentials: true }),
+      "Study room added",
+      () => {
+        setMeetName("");
+        setMeetLink("");
+      }
+    );
+  };
 
-            <div className="navigation">
+  return (
+    <PageShell title="Admin">
+      <div className="space-y-4">
+        <Card className="p-5">
+          <form onSubmit={addCollege}>
+            <h2 className="text-lg font-semibold">Add college</h2>
+            <Field label="College name">
+              <TextInput value={collegeName} onChange={(e) => setCollegeName(e.target.value)} placeholder="e.g. DBATU" />
+            </Field>
+            <Button type="submit" disabled={busy || !collegeName.trim()} className="mt-4 w-full">Add college</Button>
+          </form>
+        </Card>
+        <Card className="p-5">
+          <form onSubmit={addMeet}>
+            <h2 className="text-lg font-semibold">Add study room</h2>
+            <Field label="Room name">
+              <TextInput value={meetName} onChange={(e) => setMeetName(e.target.value)} placeholder="e.g. Late-night DSA" />
+            </Field>
+            <Field label="Meeting link" hint="(must start with http:// or https://)">
+              <TextInput value={meetLink} onChange={(e) => setMeetLink(e.target.value)} placeholder="https://meet.google.com/…" />
+            </Field>
+            <Button type="submit" disabled={busy || !meetName.trim() || !meetLink.trim()} className="mt-4 w-full">Add study room</Button>
+          </form>
+        </Card>
+      </div>
+    </PageShell>
+  );
+};
 
-                <button className="card  text-white"  onClick={() => {setIsAddingMeet(!isAddingMeet); }}  >  Add meet</button>
-
-                <button className="card text-white"  onClick={() => setIsAddingCollege(!isAddingCollege)}  >Add College</button>
-
-
-            </div>
-        </>
-    )
-}
-
-export default Admin
+export default Admin;

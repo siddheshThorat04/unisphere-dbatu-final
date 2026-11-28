@@ -1,105 +1,122 @@
-import React, { useEffect, useState } from 'react'
-import axios from 'axios';
-import { useAuthContext } from '../context/authContext';
-import dialogue from '../assets/dialogue.jpg'
-// import { useDarkThemeContext } from '../context/DarkTheme';
-// import { useDarkThemeContext } from '../context/DarkTheme';
-// import eventsLogo from '../assets/events.png'
-// import chattingPPLogo from '../assets/chatHomeLogo.png'
-// import newsLogo from '../assets/last_24_hrs.png'
-import Slider from '../components/Slider';
-import { toast } from 'react-toastify';
-// import eventsLogo from '../assets/events.png'
+import React, { useEffect, useState } from "react";
+import axios from "axios";
+import { toast } from "react-toastify";
+import { MdNewspaper, MdEvent, MdGroups, MdChat } from "react-icons/md";
+import { useAuthContext } from "../context/authContext";
+import { API, toastOpts, errMsg } from "../lib/api";
+import { Card, Button, Field, TextInput, useTheme } from "../components/ui";
+
+const rand = (n) =>
+  Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+const perks = [
+  [MdNewspaper, "College news"],
+  [MdEvent, "Events"],
+  [MdGroups, "Study rooms"],
+  [MdChat, "Random chat"],
+];
 
 const Signup = () => {
-
-  // const mode = import.meta.env.VITE_MODE;
-  // const API = mode === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API
-  // const API = "http://localhost:5000"
-  const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
-
   const { setauthUser } = useAuthContext();
-  const [colleges, setcolleges] = useState([]);
-  const [isLoading, setIsLoading] = useState(false)
-  const [showPassword, setShowPassword] = useState(false);
-  const [username2, setUsername] = useState("");
-  const [password2, setPassword] = useState("");
+  const { t } = useTheme();
+  const [colleges, setColleges] = useState([]);
+  const [loadingColleges, setLoadingColleges] = useState(true);
+  const [college, setCollege] = useState("");
+  const [custom, setCustom] = useState(false);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  // Account is anonymous by design: random credentials generated in the browser
   useEffect(() => {
-    // Cryptographically random credentials (account is anonymous by design)
-    const rand = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, "0")).join("");
     setUsername("User" + rand(4));
     setPassword(rand(16));
-  }, [])
-  // const {setDark}=useDarkThemeContext()
-  useEffect(() => {
-    setIsLoading(true)
-    const getCollleges = async () => {
-      try {
-        const res = await axios.get(`${API}/api/admin/getClg`)
-        setcolleges(res.data.colleges.sort((a, b) => a.name.localeCompare(b.name)))
-      } catch {
-        toast.error("Could not load colleges. Please refresh.", { position: "top-center" })
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
-    getCollleges()
   }, []);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault()
-    const username = username2;
-    const password = password2;
-    const college = e.target[2].value;
-    if (!college || college === "SELECT") {
-      toast.error("Please select your college", { position: "top-center", autoClose: 1500 });
-      return;
-    }
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await axios.get(`${API}/api/admin/getClg`);
+        setColleges([...res.data.colleges].sort((a, b) => a.name.localeCompare(b.name)));
+      } catch {
+        toast.error("Could not load colleges. Please refresh.", toastOpts);
+      } finally {
+        setLoadingColleges(false);
+      }
+    })();
+  }, []);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!college) return toast.error("Please select your college", toastOpts);
+    if (!username.trim()) return toast.error("Please enter a username", toastOpts);
+    setSubmitting(true);
     try {
-      const response = await axios.post(`${API}/api/auth/signup`, { username, password, college }, { withCredentials: true });
-      localStorage.setItem("authUser", JSON.stringify(response.data.user));
-      setauthUser(response.data.user);
-      toast.success("signed up successfully", { position: "top-center", autoClose: 500, className: "custom-toast" });
+      const res = await axios.post(`${API}/api/auth/signup`, { username: username.trim(), password, college }, { withCredentials: true });
+      localStorage.setItem("authUser", JSON.stringify(res.data.user));
+      setauthUser(res.data.user);
+      toast.success("Welcome aboard!", toastOpts);
     } catch (err) {
-      toast.error(err.response?.data?.error || "Signup failed", { position: "top-center", autoClose: 1500, className: "custom-toast" });
+      toast.error(errMsg(err, "Signup failed"), toastOpts);
+    } finally {
+      setSubmitting(false);
     }
-  }
+  };
 
   return (
-    <div  className='flex flex-col items-center justify-center  bg-white gap-[20px]    '  >
-      <h1 className='fontHeading text-3xl text-white' ></h1>
-        <Slider  />
-      <div className="h-screen ">
-        <form onSubmit={handleSubmit} className='loginForm  w-full px-3 ' >
+    <div className={`flex min-h-screen items-center justify-center px-4 py-10 ${t.page}`}>
+      <div className="w-full max-w-md">
+        <div className="text-center">
+          <h1 className="text-5xl font-bold tracking-tight" style={{ fontFamily: '"News Cycle", sans-serif' }}>
+            matrics
+          </h1>
+          <p className={`mt-2 ${t.muted}`}>Connect with students across your university.</p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {perks.map(([Icon, label]) => (
+              <span key={label} className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium ${t.soft}`}>
+                <Icon /> {label}
+              </span>
+            ))}
+          </div>
+        </div>
 
-          <div className={showPassword ? "inputContainer2" : "inputContainer2 hidden"}>
-            <label htmlFor="username" className='text-white' >what we can call you ?</label>
-            <input type="text"  name='username' value={username2} onChange={(e) => setUsername(e.target.value)} placeholder='Enter the username' />
-          </div>
-          <div className={showPassword ? " hidden inputContainer2" : "inputContainer2 hidden "}>
-            <label htmlFor="password" className='text-white'  >Password (keep it short)</label>
-            <input type="text" name='password' value={password2} onChange={(e) => setPassword(e.target.value)} placeholder='Enter the password' />
-          </div>
-          <div className="inputContainer2">
-            <label htmlFor="college" className='fontHeading text-sm text-white'  >Select Your College 👇</label>
-            <select className='selectCollege' name="college" id="">
-              <option>SELECT</option>
-              {isLoading && <option>Loading...</option>}
-              { !isLoading &&
-                colleges.map((clg) => <option className='bg-black' key={clg._id} value={clg._id}>{clg.name}</option>)
-              }
-            </select>
-          </div>
-          <button type='submit' className='loginBtn fontHeading text-sm ' disabled={isLoading}   >{isLoading  ? "wait..."   : "join"}</button>
+        <Card className="mt-8 p-6">
+          <form onSubmit={submit}>
+            <Field label="Select your college">
+              <select
+                value={college}
+                onChange={(e) => setCollege(e.target.value)}
+                disabled={loadingColleges}
+                className={`w-full rounded-xl border px-4 py-3 outline-none transition ${t.input}`}
+              >
+                <option value="">{loadingColleges ? "Loading…" : "Choose…"}</option>
+                {colleges.map((c) => (
+                  <option key={c._id} value={c._id} className="text-black">
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
-        </form>
-        <h1 className='fontHeading text-sm text-black text-center' >Custom Username <input type="checkbox" onChange={(e) => setShowPassword(e.target.checked)} /></h1>
-        <img className='h-[20vh] dialogue opacity-70 '  src={dialogue} alt="" />
+            <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={custom} onChange={(e) => setCustom(e.target.checked)} className="h-4 w-4 accent-blue-600" />
+              Choose my own username
+            </label>
+            {custom && (
+              <Field label="What can we call you?">
+                <TextInput value={username} onChange={(e) => setUsername(e.target.value)} maxLength={15} placeholder="Username" />
+              </Field>
+            )}
+
+            <Button type="submit" disabled={submitting || loadingColleges} className="mt-6 w-full !py-3 text-base">
+              {submitting ? "Joining…" : "Join"}
+            </Button>
+          </form>
+        </Card>
+        <p className={`mt-4 text-center text-xs ${t.muted}`}>No email or phone number needed. Your account is anonymous.</p>
       </div>
     </div>
+  );
+};
 
-  )
-}
-
-export default Signup
+export default Signup;

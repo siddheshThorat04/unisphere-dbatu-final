@@ -1,150 +1,159 @@
-
-
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
-import { VscDebugDisconnect } from "react-icons/vsc";
-import { CiHome } from "react-icons/ci";
-import { useDarkThemeContext } from "../context/DarkTheme";
-import dp from "../assets/dp.png"
-import { LuSend } from "react-icons/lu";
-import sendSound from "../assets/sendSound.mp3"
-import newMessage from "../assets/newMessage.mp3"
-import { MdOutlineRestartAlt } from "react-icons/md";
+import { MdSend, MdRefresh, MdVolumeUp, MdVolumeOff } from "react-icons/md";
+import sendSound from "../assets/sendSound.mp3";
+import newMessage from "../assets/newMessage.mp3";
+import { API } from "../lib/api";
+import { PageShell, IconButton, useTheme } from "../components/ui";
 
-// newww 
-
-
-
-
-//
-
-const API = import.meta.env.VITE_MODE === "DEVELOPMENT" ? import.meta.env.VITE_API_DEV : import.meta.env.VITE_API_PRODUCTION
+const play = (src) => {
+  try {
+    new Audio(src).play().catch(() => {});
+  } catch {}
+};
 
 function Chat() {
-  // newww 
-
-  const inputRef = useRef(null)
-
-
-//
-
+  const { dark, t } = useTheme();
   const [partner, setPartner] = useState(null);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
-  const { isDark } = useDarkThemeContext()
   const [typing, setTyping] = useState(false);
-  const messagesRef = useRef(null);
-  const [mute] = useState(false);
-  const muteRef = useRef(mute);
+  const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(muted);
   const socketRef = useRef(null);
-  // Scroll to bottom whenever a new message is added
+  const inputRef = useRef(null);
+  const endRef = useRef(null);
+
   useEffect(() => {
-    if (messagesRef.current) {
-      messagesRef.current.scrollTop = messagesRef.current.scrollHeight;
-    }
-  }, [messages]);
+    mutedRef.current = muted;
+  }, [muted]);
+
   useEffect(() => {
-    // Create the socket only while this page is mounted
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, typing]);
+
+  useEffect(() => {
+    // The socket only lives while this page is mounted
     const socket = io(API, { withCredentials: true });
     socketRef.current = socket;
-    socket.emit("joinQueue"); // Join queue when component loads
+    socket.emit("joinQueue");
 
-    socket.on("matched", (partnerId) => {
-      setPartner(partnerId);
-    });
-    socket.on("typing", () => {
-      setTyping(true);
-    });
-    socket.on("typing_stop", () => {
-      setTyping(false);
-    });
+    socket.on("matched", (id) => setPartner(id));
+    socket.on("typing", () => setTyping(true));
+    socket.on("typing_stop", () => setTyping(false));
     socket.on("message", (data) => {
-      setTyping(false)
-      if (!muteRef.current) {
-        const audio = new Audio(newMessage);
-        audio.play();
-      }
+      setTyping(false);
+      if (!mutedRef.current) play(newMessage);
       setMessages((prev) => [...prev, data]);
     });
-
     socket.on("partnerLeft", () => {
       setPartner(null);
-      setMessages([]); // Reset messages
-      socket.emit("joinQueue"); // Rejoin queue
+      setMessages([]);
+      setTyping(false);
+      socket.emit("joinQueue");
     });
 
     return () => {
-      socket.emit("leaveChat"); // Leave chat before unmounting
+      socket.emit("leaveChat");
       socket.removeAllListeners();
       socket.disconnect();
     };
   }, []);
 
-  const sendMessage = () => {
-    if (message.trim() && partner) {
-      if (!mute) {
-        const audio = new Audio(sendSound);
-        audio.play();
-      }
-      socketRef.current?.emit("message", { receiver: partner, message });
-      socketRef.current?.emit("typing_stop");
-      setMessages((prev) => [...prev, { sender: "You", message }]);
-      setMessage("");
-      inputRef.current?.focus(); // Focus back on the input field after sending a message
-    }
+  const send = () => {
+    const text = message.trim();
+    if (!text || !partner) return;
+    if (!muted) play(sendSound);
+    socketRef.current?.emit("message", { message: text });
+    socketRef.current?.emit("typing_stop");
+    setMessages((prev) => [...prev, { sender: "You", message: text }]);
+    setMessage("");
+    inputRef.current?.focus();
   };
-  const typingHandle = (e) => {
-    if (e.target.value !== "") {
-      socketRef.current?.emit("typing")
-    } else {
-      socketRef.current?.emit("typing_stop")
-    }
-  }
-  const handleLeaveChat = () => {
+
+  const onChange = (e) => {
+    setMessage(e.target.value);
+    socketRef.current?.emit(e.target.value ? "typing" : "typing_stop");
+  };
+
+  const newChat = () => {
     socketRef.current?.emit("leaveChat");
-    window.location.href="/chat";
-    
-  }
+    setPartner(null);
+    setMessages([]);
+    setTyping(false);
+    socketRef.current?.emit("joinQueue");
+  };
+
+  const actions = (
+    <>
+      <IconButton label={muted ? "Unmute" : "Mute"} onClick={() => setMuted((m) => !m)} className="!h-10 !w-10">
+        {muted ? <MdVolumeOff className="text-xl" /> : <MdVolumeUp className="text-xl" />}
+      </IconButton>
+      {partner && (
+        <IconButton label="Find a new chat" onClick={newChat} className="!h-10 !w-10">
+          <MdRefresh className="text-xl" />
+        </IconButton>
+      )}
+    </>
+  );
 
   return (
-    <div className={isDark === "false" ? " bg-black p-2 h-screen" : " bg-white p-2 h-screen"}>
-      <button className={isDark==="false"?"HomeButton text-white":"HomeButton text-black"}   ><CiHome onClick={() => window.location.href = "/" }/></button>
-      
-      {partner ? (
-        <>
-          <div className=" message-container  max-w-[600px]" ref={messagesRef}>
-          <div className="w-[70%] m-auto h-1  h-[400px]" >  <h1 className={isDark === "false" ? "text-white text-center mt-10" : "text-black text-center mt-10   "} >connected ✅</h1> <h1 className={isDark === "false" ? "text-white text-center mt-10" : "text-black text-center mt-10  "}>    Nothing is being stored, talk freely !! </h1></div>
-            {messages.map((msg, index) => (
-              // <p key={index}><b>{msg.sender}:</b> {msg.message}</p>
-              <div key={index} className={msg.sender === "You" ? "flex items-center justify-end" : "flex items-center"}  > <span><img className="h-10" src={msg.sender !== "You" ? dp:undefined} alt="" /></span> <p className="bg-gray-100 px-2 py-1 rounded-lg max-w-[70%] message" > {msg.message}</p> </div>
-            ))}
-            {typing && <p className="text-sm text-gray-500">Partner is typing...</p>}
-
-          </div>
-          <div className="flex justify-between  fixed bottom-2 left-0 right-0 items-center mr-1 ml-1"  >
-            <span className={isDark === "false" ? " p-1 font-bold rounded-lg text-black bg-blue-700 text-3xl" : "   p-1 font-bold rounded-lg text-black bg-purple-300 text-3xl "} ><MdOutlineRestartAlt onClick={handleLeaveChat} /></span>
-            <input
-              type="text"
-              ref={inputRef}
-              value={message}
-              onChange={(e) => { setMessage(e.target.value); typingHandle(e);}} 
-              className={isDark === "false" ? "m-auto w-[80%] bg-black text-white h-10 text-xl outline-none border-[1px] border-white rounded-lg p-2 " : "m-auto w-[80%] bg-white text-black h-10 text-xl outline-none border-[1px] border-black rounded-lg p-2 "}
-              onKeyDown={(e) => e.key === "Enter" && sendMessage()}
-              id="msginput"
-            />
-            <button className={isDark === "false" ? "text-black   text-xl  bg-blue-700  p-2 rounded-lg  " : "text-black   text-xl  bg-purple-300  p-2 rounded-lg   "} onClick={sendMessage}><LuSend /></button>
-          </div>
-        </>
+    <PageShell title="Random Chat" action={actions}>
+      {!partner ? (
+        <div className="flex min-h-[55vh] flex-col items-center justify-center text-center">
+          <div className="animate-bounce text-5xl">🔍</div>
+          <p className="mt-4 text-lg font-medium">Finding someone to talk to…</p>
+          <p className={`mt-1 text-sm ${t.muted}`}>Stay on this page, we'll connect you as soon as someone joins.</p>
+        </div>
       ) : (
         <>
-        <div className="h-[200px] w-[400px]    border-2 border-red-400  hidden     absolute top-[20%] bottom-[80%] left-[50%] right-[50%] translate-y-[-50%] translate-x-[-50%]   "  ></div>
-        <p className={isDark === "false" ? "text-center h-[20%] w-[100%] fixed top-[50%] bottom-[50%] left-[50%] right-[50%]  text-white translate-y-[-50%] translate-x-[-50%] " : "text-center translate-y-[-50%] translate-x-[-50%]  h-[20%] w-[100%] fixed top-[50%] bottom-[50%] left-[50%] right-[50%]  "} >Finding for a match .. <span className="finder animate-bounce inline-block ">🔍</span></p>
-        <div className="h-[200px] w-[400px]  hidden border-2 border-red-400   absolute top-[70%] bottom-[50%] left-[50%] right-[50%] translate-y-[-50%] translate-x-[-50%]   "  ></div>
+          <div className={`mx-auto mb-4 w-fit rounded-full px-4 py-1.5 text-xs font-medium ${dark ? "bg-green-500/15 text-green-300" : "bg-green-100 text-green-700"}`}>
+            Connected · nothing is stored, talk freely
+          </div>
+          <div className="space-y-2">
+            {messages.map((m, i) => {
+              const mine = m.sender === "You";
+              return (
+                <div key={i} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                  <p
+                    className={`max-w-[78%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 text-[15px] ${
+                      mine ? "rounded-br-md bg-blue-600 text-white" : `rounded-bl-md ${dark ? "bg-neutral-800 text-white" : "bg-white text-gray-900 shadow-sm"}`
+                    }`}
+                  >
+                    {m.message}
+                  </p>
+                </div>
+              );
+            })}
+            {typing && <p className={`text-sm ${t.muted}`}>Partner is typing…</p>}
+            <div ref={endRef} />
+          </div>
+
+          <div className={`fixed inset-x-0 bottom-0 z-20 border-t backdrop-blur ${dark ? "border-white/10 bg-black/80" : "border-black/10 bg-gray-50/90"}`}>
+            <div className="mx-auto flex max-w-2xl items-center gap-2 px-4 py-3">
+              <input
+                ref={inputRef}
+                value={message}
+                onChange={onChange}
+                onKeyDown={(e) => e.key === "Enter" && send()}
+                maxLength={1000}
+                placeholder="Type a message…"
+                className={`min-w-0 flex-1 rounded-full border px-4 py-3 outline-none transition ${t.input}`}
+              />
+              <button
+                onClick={send}
+                disabled={!message.trim()}
+                aria-label="Send"
+                className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-50"
+              >
+                <MdSend className="text-xl" />
+              </button>
+            </div>
+          </div>
         </>
       )}
-    </div>
+    </PageShell>
   );
 }
 
 export default Chat;
-

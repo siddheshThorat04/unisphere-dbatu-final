@@ -50,11 +50,14 @@ export const getEvents = async (req, res) => {
       res.status(200).json({ message: "Events Fetched", events: events });
     }else{
       const events = await Event.find({
-        $and: [
+        $or: [
+          { postedBy: user._id }, // owners always see their own posts (incl. pending)
           {
-            $or: [{ college: user.college }, { isForAll: true }],
+            $and: [
+              { $or: [{ college: user.college }, { isForAll: true }] },
+              { isVerified: true },
+            ],
           },
-          { isVerified: true },
         ],
       }).populate("college", "name").populate("postedBy", "username");
       res.status(200).json({ message: "Events Fetched", events: events });
