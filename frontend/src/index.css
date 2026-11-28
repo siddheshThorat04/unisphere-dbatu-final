@@ -1368,3 +1368,15 @@ body::-webkit-scrollbar {
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+/* Scrollable description boxes (News, Events, Collaborate) */
+.desc-scroll {
+  max-height: 11rem; /* ~6 lines */
+  overflow-y: auto;
+  padding-right: 0.5rem;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.5) transparent;
+}
+.desc-scroll::-webkit-scrollbar { width: 6px; }
+.desc-scroll::-webkit-scrollbar-thumb { background: rgba(128, 128, 128, 0.5); border-radius: 9999px; }
+.desc-scroll::-webkit-scrollbar-track { background: transparent; }

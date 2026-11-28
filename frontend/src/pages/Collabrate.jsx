@@ -107,7 +107,7 @@ const Collabrate = () => {
               <h2 className="break-words font-semibold leading-snug" style={{ fontFamily: '"News Cycle", sans-serif', fontSize: "1.4rem" }}>
                 {p.title}
               </h2>
-              {p.description && <p className={`mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed ${t.body}`}>{p.description}</p>}
+              {p.description && <p className={`desc-scroll mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed ${t.body}`}>{p.description}</p>}
               {p.link && (
                 <a
                   href={p.link}

@@ -145,13 +145,13 @@ const PostFeed = ({ title, noun, icon, listPath, listKey, titleField, addPath, d
                 <Pill tone={item.isForAll ? "purple" : "blue"}>{item.isForAll ? "All colleges" : item.college?.name || "College"}</Pill>
               </div>
               {item.description && (
-                <p className={`mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed ${t.body}`}>{item.description}</p>
+                <p className={`desc-scroll mt-3 whitespace-pre-wrap break-words text-[15px] leading-relaxed ${t.body}`}>{item.description}</p>
               )}
             </div>
 
             {item.image && (
               <button type="button" onClick={() => setLightbox(item.image)} className="block w-full cursor-zoom-in">
-                <img src={item.image} alt="" loading="lazy" className="max-h-96 w-full object-cover" />
+                <img src={item.image} alt="" loading="lazy" className={`max-h-96 w-full object-contain ${dark ? "bg-black" : "bg-gray-100"}`} />
               </button>
             )}
 
