@@ -25,11 +25,14 @@ export const getNews = async (req, res) => {
       res.status(200).json({ message: "Latest Insights Fetched", news: news });
     } else {
       const news = await News.find({
-        $and: [
+        $or: [
+          { postedBy: user._id }, // owners always see their own posts (incl. pending)
           {
-            $or: [{ college: user.college }, { isForAll: true }],
+            $and: [
+              { $or: [{ college: user.college }, { isForAll: true }] },
+              { isVerified: true },
+            ],
           },
-          { isVerified: true },
         ],
       }).populate("postedBy", "username").populate("college", "name");
       res.status(200).json({ message: "Latest Insights Fetched", news: news });

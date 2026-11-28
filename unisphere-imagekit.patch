@@ -1,0 +1,232 @@
+diff --git a/RELAUNCH.md b/RELAUNCH.md
+index aaf4b21..ee0aac5 100644
+--- a/RELAUNCH.md
++++ b/RELAUNCH.md
+@@ -1,9 +1,9 @@
+ # Relaunch checklist
+ 
+-1. **Rotate every secret** (they were logged / the old admin password was public): MongoDB user password, `JWT_SECRET`, AWS `ACCESS_ID` / `ACCESS_KEY`.
+-2. Backend env (see `backend/.env.example`): `MONGO_URI`, `JWT_SECRET`, `CLIENT_URL` (your Vercel URL, no trailing slash), `VITE_MODE=PRODUCTION`, AWS vars. The server refuses to start if `MONGO_URI`, `JWT_SECRET` or `CLIENT_URL` is missing.
++1. **Rotate every secret** (they were logged / the old admin password was public): MongoDB user password, `JWT_SECRET`, AWS `ACCESS_ID` / `ACCESS_KEY` (no longer used - delete the IAM key).
++2. Backend env (see `backend/.env.example`): `MONGO_URI`, `JWT_SECRET`, `CLIENT_URL` (your Vercel URL, no trailing slash), `VITE_MODE=PRODUCTION`, `IMAGEKIT_PRIVATE_KEY` (and optionally `IMAGEKIT_FOLDER`). The server refuses to start if `MONGO_URI`, `JWT_SECRET` or `CLIENT_URL` is missing.
+ 3. Backend start command: `npm start`. Health check: `GET /health`.
+ 4. Frontend env on Vercel: `VITE_MODE=PRODUCTION`, `VITE_API_PRODUCTION=<backend url>`.
+ 5. **Make yourself admin** (the signup backdoor is removed). In MongoDB: `db.users.updateOne({ username: "YOUR_USERNAME" }, { $set: { isAdmin: true } })`
+-6. In the S3 bucket, restrict public write access; uploads now use unique keys under `uploads/`.
++6. Images now upload to ImageKit. Old S3 image URLs keep working only while the bucket stays public; leave it until you migrate old images, then delete the bucket and the AWS keys.
+ 7. Existing users are unaffected (same schema, passwords still bcrypt). Users with passwords shorter than 8 chars can still log in; only new signups need 8+.
+diff --git a/backend/.env.example b/backend/.env.example
+index 3fb9702..95d3965 100644
+--- a/backend/.env.example
++++ b/backend/.env.example
+@@ -1,11 +1,9 @@
+ PORT=5000
+-MONGO_URI=mongodb+srv://USER:PASSWORD@cluster.mongodb.net/unisphere
++MONGO_URI=mongodb+srv://USER:PASSWORD@cluster.mongodb.net/unisphere?retryWrites=true&w=majority
+ JWT_SECRET=use-a-long-random-string-(64+ chars)
+-# Comma separated list of allowed frontend origins
++# Comma separated list of allowed frontend origins (no trailing slash)
+ CLIENT_URL=http://localhost:5173
+ VITE_MODE=DEVELOPMENT
+-# AWS S3 (image uploads)
+-ACCESS_ID=
+-ACCESS_KEY=
+-BUCKET_NAME=
+-AWS_REGION=eu-north-1
++# ImageKit (image uploads) - Dashboard > Developer options > API keys
++IMAGEKIT_PRIVATE_KEY=
++IMAGEKIT_FOLDER=/unisphere
+diff --git a/backend/controllers/adminController.js b/backend/controllers/adminController.js
+index 07916b9..252bcfc 100644
+--- a/backend/controllers/adminController.js
++++ b/backend/controllers/adminController.js
+@@ -15,6 +15,8 @@ export const addCollege = async (req, res) => {
+ 	try {
+ 		const name = String(req.body?.name || "").trim();
+ 		if (!name) return res.status(400).json({ error: "name is required" });
++		const exists = await College.findOne({ name }).collation({ locale: "en", strength: 2 });
++		if (exists) return res.status(409).json({ error: "College already exists" });
+ 		const college = await College.create({ name });
+ 		res.status(201).json(college);
+ 	} catch (error) { fail(res, error); }
+@@ -35,7 +37,7 @@ export const addMeet = async (req, res) => {
+ // Public: needed on the signup page before login.
+ export const getColleges = async (req, res) => {
+ 	try {
+-		const colleges = await College.find().select("name");
++		const colleges = await College.find().select("name").sort({ name: 1 });
+ 		res.status(200).json({ colleges });
+ 	} catch (error) { fail(res, error); }
+ };
+diff --git a/backend/models/collegeModel.js b/backend/models/collegeModel.js
+index 70b4bed..5ab4447 100644
+--- a/backend/models/collegeModel.js
++++ b/backend/models/collegeModel.js
+@@ -3,7 +3,9 @@ import  mongoose from "mongoose"
+ const collegeSchema = new mongoose.Schema({
+     name: {
+         type: String,
+-        required: true
++        required: true,
++        trim: true,
++        unique: true
+     },
+     leadboard:[{
+         type: mongoose.Schema.Types.ObjectId,
+@@ -11,5 +13,6 @@ const collegeSchema = new mongoose.Schema({
+     }],
+ })  
+ 
++collegeSchema.index({ name: 1 }, { unique: true, collation: { locale: 'en', strength: 2 } })
+ const College=mongoose.model('College', collegeSchema) 
+ export default College
+\ No newline at end of file
+diff --git a/backend/package.json b/backend/package.json
+index e701bc2..2a1d8e6 100644
+--- a/backend/package.json
++++ b/backend/package.json
+@@ -12,7 +12,7 @@
+   "type": "module",
+   "description": "",
+   "dependencies": {
+-    "@aws-sdk/client-s3": "^3.700.0",
++    "@imagekit/nodejs": "^7.3.0",
+     "axios": "^1.9.0",
+     "bcryptjs": "^3.0.2",
+     "cookie-parser": "^1.4.7",
+@@ -24,7 +24,6 @@
+     "jsonwebtoken": "^9.0.2",
+     "mongoose": "^8.16.0",
+     "multer": "^1.4.5-lts.1",
+-    "multer-s3": "^3.0.1",
+     "socket.io": "^4.8.1"
+   },
+   "devDependencies": {
+diff --git a/backend/routes/userRoutes.js b/backend/routes/userRoutes.js
+index 2ac9038..c23af3e 100644
+--- a/backend/routes/userRoutes.js
++++ b/backend/routes/userRoutes.js
+@@ -1,44 +1,38 @@
+ import express from "express";
+-import crypto from "crypto";
+-import path from "path";
+ import multer from "multer";
+-import multerS3 from "multer-s3";
+ import dotenv from "dotenv";
+-import { S3Client } from "@aws-sdk/client-s3";
+ import {
+ 	getMeet, getNews, getEvents, updateProfile, getProfile,
+ 	createProject, getProjects, deleteProject, deleteNews, deleteEvent,
+ } from "../controllers/userController.js";
+ import protectRoute from "../middleware/protectRoute.js";
++import { uploadToImageKit } from "../utils/imagekit.js";
+ import News from "../models/newsModel.js";
+ import Event from "../models/eventModel.js";
+ 
+ dotenv.config();
+ const router = express.Router();
+ 
+-const s3 = new S3Client({
+-	region: process.env.AWS_REGION || "eu-north-1",
+-	credentials: { accessKeyId: process.env.ACCESS_ID, secretAccessKey: process.env.ACCESS_KEY },
+-});
+-
+ const ALLOWED = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+ const upload = multer({
++	storage: multer.memoryStorage(),
+ 	limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB
+ 	fileFilter: (req, file, cb) =>
+ 		ALLOWED.includes(file.mimetype) ? cb(null, true) : cb(new Error("Only JPG, PNG, WEBP or GIF images are allowed")),
+-	storage: multerS3({
+-		s3,
+-		bucket: process.env.BUCKET_NAME,
+-		contentType: multerS3.AUTO_CONTENT_TYPE,
+-		// Unique key: prevents one user overwriting another's file
+-		key: (req, file, cb) =>
+-			cb(null, `uploads/${Date.now()}-${crypto.randomBytes(8).toString("hex")}${path.extname(file.originalname).toLowerCase()}`),
+-	}),
+ });
+ 
+-// Wrap multer so upload errors return clean JSON
++// Parses the image, then pushes it to ImageKit and exposes the URL as req.file.location
+ const uploadImage = (req, res, next) =>
+-	upload.single("image")(req, res, (err) => (err ? res.status(400).json({ error: err.message }) : next()));
++	upload.single("image")(req, res, async (err) => {
++		if (err) return res.status(400).json({ error: err.message });
++		try {
++			if (req.file) req.file.location = await uploadToImageKit(req.file);
++			next();
++		} catch (e) {
++			console.error("ImageKit upload failed:", e.message);
++			res.status(502).json({ error: "Image upload failed, please try again" });
++		}
++	});
+ 
+ const clean = (v, max) => String(v ?? "").trim().slice(0, max);
+ 
+diff --git a/backend/scripts/dedupe-colleges.js b/backend/scripts/dedupe-colleges.js
+new file mode 100644
+index 0000000..3f572e8
+--- /dev/null
++++ b/backend/scripts/dedupe-colleges.js
+@@ -0,0 +1,31 @@
++// One-off: merge duplicate colleges (case-insensitive by name).
++// Usage (from /backend):  node scripts/dedupe-colleges.js          -> dry run
++//                         node scripts/dedupe-colleges.js --apply  -> make changes
++import "dotenv/config";
++import mongoose from "mongoose";
++
++const apply = process.argv.includes("--apply");
++await mongoose.connect(process.env.MONGO_URI);
++const db = mongoose.connection.db;
++
++const colleges = await db.collection("colleges").find().sort({ _id: 1 }).toArray();
++const groups = new Map();
++for (const c of colleges) {
++	const key = c.name.trim().toLowerCase();
++	groups.set(key, [...(groups.get(key) || []), c]);
++}
++
++for (const [key, list] of groups) {
++	if (list.length < 2) continue;
++	const [keep, ...dupes] = list; // keep the oldest
++	const dupeIds = dupes.map((d) => d._id);
++	console.log(`"${keep.name}": keeping ${keep._id}, merging ${dupeIds.length} duplicate(s)`);
++	for (const col of ["users", "news", "events"]) {
++		const n = await db.collection(col).countDocuments({ college: { $in: dupeIds } });
++		console.log(`   ${col}: ${n} document(s) point to a duplicate`);
++		if (apply && n) await db.collection(col).updateMany({ college: { $in: dupeIds } }, { $set: { college: keep._id } });
++	}
++	if (apply) await db.collection("colleges").deleteMany({ _id: { $in: dupeIds } });
++}
++console.log(apply ? "Done." : "Dry run only. Re-run with --apply to make changes.");
++await mongoose.disconnect();
+diff --git a/backend/utils/imagekit.js b/backend/utils/imagekit.js
+new file mode 100644
+index 0000000..ceeb30b
+--- /dev/null
++++ b/backend/utils/imagekit.js
+@@ -0,0 +1,23 @@
++import ImageKit, { toFile } from "@imagekit/nodejs";
++import crypto from "crypto";
++import path from "path";
++
++let client;
++const getClient = () => {
++	if (!process.env.IMAGEKIT_PRIVATE_KEY) throw new Error("IMAGEKIT_PRIVATE_KEY is not set");
++	if (!client) client = new ImageKit({ privateKey: process.env.IMAGEKIT_PRIVATE_KEY });
++	return client;
++};
++
++// Uploads an in-memory file (multer memoryStorage) and returns its public URL.
++export const uploadToImageKit = async (file) => {
++	const ext = path.extname(file.originalname).toLowerCase();
++	const fileName = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}${ext}`;
++	const res = await getClient().files.upload({
++		file: await toFile(file.buffer, fileName),
++		fileName,
++		folder: process.env.IMAGEKIT_FOLDER || "/unisphere",
++		useUniqueFileName: true,
++	});
++	return res.url;
++};
